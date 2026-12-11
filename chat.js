@@ -75,6 +75,84 @@
     if (status) status.textContent = message || "";
   }
 
+  function ensureHubDom() {
+    const chatPage = document.getElementById("chatPage");
+    if (!chatPage) return;
+
+    let hubView = document.getElementById("modelHubView");
+    let activeView = document.getElementById("activeChatView");
+    const existingLayout = chatPage.querySelector(":scope > .chat-layout");
+
+    if (!hubView) {
+      hubView = document.createElement("div");
+      hubView.id = "modelHubView";
+      hubView.className = "tv-model-hub";
+
+      const head = document.createElement("div");
+      head.className = "tv-hub-head";
+
+      const titleWrap = document.createElement("div");
+      const h2 = document.createElement("h2");
+      h2.textContent = "✧ AI Chat";
+      const p = document.createElement("p");
+      p.textContent = "Choose an AI model to start chatting";
+      titleWrap.append(h2, p);
+      head.appendChild(titleWrap);
+
+      const list = document.createElement("div");
+      list.id = "modelCategoriesList";
+      list.className = "model-categories-list";
+
+      hubView.append(head, list);
+      chatPage.prepend(hubView);
+    }
+
+    if (!activeView) {
+      activeView = document.createElement("div");
+      activeView.id = "activeChatView";
+      activeView.className = "active-chat-view";
+      activeView.hidden = true;
+
+      const fsBar = document.createElement("div");
+      fsBar.className = "tv-fs-bar";
+
+      const backBtn = document.createElement("button");
+      backBtn.id = "backToModelsBtn";
+      backBtn.type = "button";
+      backBtn.className = "tv-back-btn";
+      backBtn.textContent = "← Models";
+
+      const badge = document.createElement("div");
+      badge.className = "tv-active-model-badge";
+
+      const ico = document.createElement("span");
+      ico.id = "activeModelIcon";
+      ico.textContent = "💬";
+
+      const title = document.createElement("span");
+      title.id = "activeModelTitle";
+      title.textContent = "Assistant";
+
+      badge.append(ico, title);
+
+      const newBtn = document.getElementById("newChatBtn");
+      if (newBtn) {
+        newBtn.classList.add("compact-new-btn");
+        fsBar.append(backBtn, badge, newBtn);
+      } else {
+        fsBar.append(backBtn, badge);
+      }
+
+      activeView.appendChild(fsBar);
+
+      if (existingLayout) {
+        activeView.appendChild(existingLayout);
+      }
+
+      chatPage.appendChild(activeView);
+    }
+  }
+
   function updateModelUI() {
     window.TinVinSelectedModel = selectedModel;
 
@@ -94,16 +172,27 @@
   }
 
   function setFullscreenState(open) {
+    ensureHubDom();
     isChatFullscreen = Boolean(open);
-    const chatPage = $("chatPage");
-    const hubView = $("modelHubView");
-    const activeView = $("activeChatView");
 
-    if (hubView) hubView.hidden = isChatFullscreen;
-    if (activeView) activeView.hidden = !isChatFullscreen;
+    const chatPage = document.getElementById("chatPage");
+    const hubView = document.getElementById("modelHubView");
+    const activeView = document.getElementById("activeChatView");
 
     if (chatPage) {
+      chatPage.hidden = false;
       chatPage.classList.toggle("tv-chat-fullscreen", isChatFullscreen);
+      chatPage.style.display = isChatFullscreen ? "flex" : "";
+    }
+
+    if (hubView) {
+      hubView.hidden = isChatFullscreen;
+      hubView.style.display = isChatFullscreen ? "none" : "flex";
+    }
+
+    if (activeView) {
+      activeView.hidden = !isChatFullscreen;
+      activeView.style.display = isChatFullscreen ? "flex" : "none";
     }
 
     document.documentElement.classList.toggle("tv-lock-scroll", isChatFullscreen);
@@ -131,6 +220,7 @@
   }
 
   function renderModelHub() {
+    ensureHubDom();
     const listContainer = $("modelCategoriesList");
     if (!listContainer) return;
 
@@ -801,12 +891,13 @@
   }
 
   function initialize() {
+    ensureHubDom();
     renderModelHub();
     updateModelUI();
     setFullscreenState(false);
     createAttachmentControls();
 
-    const backButton = $("backToModelsBtn");
+    const backButton = document.getElementById("backToModelsBtn");
     const sendButton = $("sendBtn");
     const input = $("chatInput");
     const newChatButton = $("newChatBtn");
@@ -840,6 +931,17 @@
       newChatButton.dataset.chatReady = "true";
       newChatButton.addEventListener("click", newChat);
     }
+
+    document.querySelectorAll('[data-open="chat"]').forEach(trigger => {
+      if (trigger.dataset.tvHubHooked === "true") return;
+      trigger.dataset.tvHubHooked = "true";
+      trigger.addEventListener("click", () => {
+        setTimeout(() => {
+          renderModelHub();
+          setFullscreenState(false);
+        }, 30);
+      });
+    });
   }
 
   window.TinVinTools = window.TinVinTools || {};
