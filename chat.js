@@ -5,15 +5,6 @@
 (() => {
   "use strict";
 
-  const core = window.TinVinCore;
-
-  if (!core) {
-    console.error("TinVinCore is not loaded.");
-    return;
-  }
-
-  const { $, postJSON, extractText } = core;
-
   const MODEL_CATEGORIES = [
     {
       title: "Official bots",
@@ -55,6 +46,28 @@
 
   const ALL_MODELS = MODEL_CATEGORIES.flatMap(group => group.models);
 
+  const $ = id => document.getElementById(id);
+
+  async function postJSON(url, payload) {
+    if (window.TinVinCore?.postJSON) {
+      return window.TinVinCore.postJSON(url, payload);
+    }
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    return res.json();
+  }
+
+  function extractText(result) {
+    if (window.TinVinCore?.extractText) {
+      return window.TinVinCore.extractText(result);
+    }
+    if (!result) return "";
+    return result.reply || result.response || result.text || result.output || "";
+  }
+
   const history = [];
   let sending = false;
   let selectedFiles = [];
@@ -76,11 +89,11 @@
   }
 
   function ensureHubDom() {
-    const chatPage = document.getElementById("chatPage");
+    const chatPage = $("chatPage");
     if (!chatPage) return;
 
-    let hubView = document.getElementById("modelHubView");
-    let activeView = document.getElementById("activeChatView");
+    let hubView = $("modelHubView");
+    let activeView = $("activeChatView");
     const existingLayout = chatPage.querySelector(":scope > .chat-layout");
 
     if (!hubView) {
@@ -135,7 +148,7 @@
 
       badge.append(ico, title);
 
-      const newBtn = document.getElementById("newChatBtn");
+      const newBtn = $("newChatBtn");
       if (newBtn) {
         newBtn.classList.add("compact-new-btn");
         fsBar.append(backBtn, badge, newBtn);
@@ -175,14 +188,33 @@
     ensureHubDom();
     isChatFullscreen = Boolean(open);
 
-    const chatPage = document.getElementById("chatPage");
-    const hubView = document.getElementById("modelHubView");
-    const activeView = document.getElementById("activeChatView");
+    const chatPage = $("chatPage");
+    const hubView = $("modelHubView");
+    const activeView = $("activeChatView");
 
     if (chatPage) {
       chatPage.hidden = false;
       chatPage.classList.toggle("tv-chat-fullscreen", isChatFullscreen);
-      chatPage.style.display = isChatFullscreen ? "flex" : "";
+      chatPage.style.setProperty(
+        "display",
+        isChatFullscreen ? "flex" : "",
+        isChatFullscreen ? "important" : ""
+      );
+      if (isChatFullscreen) {
+        chatPage.style.setProperty("position", "fixed", "important");
+        chatPage.style.setProperty("inset", "0", "important");
+        chatPage.style.setProperty("width", "100vw", "important");
+        chatPage.style.setProperty("height", "100dvh", "important");
+        chatPage.style.setProperty("z-index", "2147483647", "important");
+        chatPage.style.setProperty("background", "#080d1a", "important");
+      } else {
+        chatPage.style.removeProperty("position");
+        chatPage.style.removeProperty("inset");
+        chatPage.style.removeProperty("width");
+        chatPage.style.removeProperty("height");
+        chatPage.style.removeProperty("z-index");
+        chatPage.style.removeProperty("background");
+      }
     }
 
     if (hubView) {
@@ -296,8 +328,6 @@
 
     return `data:${result.mimeType || result.mime_type || "image/png"};base64,${value}`;
   }
-
-  /* ---------- Copy button for code ---------- */
 
   async function copyText(text) {
     try {
@@ -897,7 +927,7 @@
     setFullscreenState(false);
     createAttachmentControls();
 
-    const backButton = document.getElementById("backToModelsBtn");
+    const backButton = $("backToModelsBtn");
     const sendButton = $("sendBtn");
     const input = $("chatInput");
     const newChatButton = $("newChatBtn");
