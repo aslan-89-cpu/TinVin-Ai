@@ -1,13 +1,212 @@
-
 /* ==========================================
    TINVIN AI — PREMIUM NEON GLASS CHAT
-   Visual redesign only — functionality preserved
+   Visual redesign + Model Hub & Fullscreen
 ========================================== */
 
 #chatPage {
   width: 100%;
   min-width: 0;
   color: var(--text);
+}
+
+/* ---------- Model Hub (Before selecting a model) ---------- */
+
+#chatPage .tv-model-hub {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 6px 2px 24px;
+}
+
+#chatPage .tv-hub-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+#chatPage .tv-hub-head h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+}
+
+#chatPage .tv-hub-head p {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+#chatPage .tv-category-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+#chatPage .tv-category-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: #e2ecff;
+}
+
+#chatPage .tv-models-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 520px) {
+  #chatPage .tv-models-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 360px) {
+  #chatPage .tv-models-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+#chatPage .tv-model-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 8px;
+  border-radius: 18px;
+  cursor: pointer;
+  color: var(--text);
+  border: 1px solid rgba(105, 170, 255, .24);
+  background:
+    linear-gradient(145deg,
+      rgba(22, 42, 82, .68),
+      rgba(11, 20, 44, .82));
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .22);
+  transition: transform .2s ease, border-color .2s ease, box-shadow .2s ease;
+}
+
+#chatPage .tv-model-card:hover,
+#chatPage .tv-model-card:active {
+  transform: translateY(-2px);
+  border-color: rgba(81, 184, 255, .85);
+  box-shadow: 0 10px 28px rgba(45, 130, 255, .26);
+}
+
+#chatPage .tv-model-card.is-selected {
+  border-color: #eab308;
+  box-shadow: 0 0 0 1px rgba(234, 179, 8, .45), 0 10px 28px rgba(234, 179, 8, .18);
+}
+
+#chatPage .tv-model-avatar {
+  width: 56px;
+  height: 56px;
+  border-radius: 16px;
+  display: grid;
+  place-items: center;
+  font-size: 22px;
+  font-weight: 800;
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, .18);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, .28);
+}
+
+#chatPage .tv-model-name {
+  font-size: 11.5px;
+  font-weight: 600;
+  text-align: center;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- Fullscreen Chat Mode (When a model is selected) ---------- */
+
+#chatPage.tv-chat-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse at 0% 0%, rgba(52, 150, 255, .22), transparent 45%),
+    radial-gradient(ellipse at 100% 100%, rgba(155, 75, 255, .22), transparent 48%),
+    linear-gradient(145deg, rgba(12, 22, 46, .98), rgba(7, 12, 26, .99));
+}
+
+#chatPage .tv-fs-bar {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex: 0 0 auto;
+  padding: 10px 14px;
+  border-bottom: 1px solid rgba(105, 170, 255, .24);
+  background: rgba(10, 18, 38, .85);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+}
+
+#chatPage.tv-chat-fullscreen .tv-fs-bar {
+  display: flex;
+}
+
+#chatPage .tv-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 13px;
+  border-radius: 13px;
+  border: 1px solid rgba(234, 179, 8, .55);
+  background: rgba(234, 179, 8, .14);
+  color: #fde047;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: .2s ease;
+}
+
+#chatPage .tv-back-btn:hover {
+  background: rgba(234, 179, 8, .24);
+  transform: translateY(-1px);
+}
+
+#chatPage .tv-active-model-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(105, 170, 255, .30);
+  background: rgba(35, 95, 190, .18);
+  font-size: 13px;
+  font-weight: 700;
+  color: #fff;
+  max-width: 52vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#chatPage.tv-chat-fullscreen .chat-layout {
+  flex: 1 1 auto;
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  max-height: none;
+  border-radius: 0;
+  border: 0;
+  box-shadow: none;
+  padding: 12px 14px 14px;
+  background: transparent;
 }
 
 /* Main Glass Workspace */
@@ -365,6 +564,10 @@
 #chatPage #newChatBtn {
   flex: 0 0 auto;
   margin-top: 10px;
+}
+
+#chatPage.tv-chat-fullscreen #newChatBtn {
+  margin-top: 0;
 }
 
 #chatPage #chatStatus {
