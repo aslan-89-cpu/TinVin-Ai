@@ -1,306 +1,36 @@
 /* TinVin AI - Chat, Vision, Image Generation and Editing
-   + Multi-Model Hub, Fullscreen Chat & Back Button
    + code blocks with a Copy button */
 
 (() => {
   "use strict";
 
-  const MODEL_CATEGORIES = [
-    {
-      title: "Official bots",
-      models: [
-        { id: "assistant", name: "Assistant", icon: "💬", bg: "linear-gradient(135deg, #6366f1, #4f46e5)" },
-        { id: "gpt-6.2-astra", name: "GPT-6.2-Astra", icon: "✳", bg: "linear-gradient(135deg, #1b2234, #090d16)" },
-        { id: "claude-opus-5.5", name: "Claude-Opus-5.5", icon: "✺", bg: "linear-gradient(135deg, #27272a, #ea580c)" },
-        { id: "claude-fable", name: "Claude-Fable", icon: "✺", bg: "linear-gradient(135deg, #f8fafc, #fed7aa)", fg: "#0f172a" }
-      ]
-    },
-    {
-      title: "Budget-friendly bots",
-      models: [
-        { id: "gpt-5.4-nano", name: "GPT-5.4-Nano", icon: "✳", bg: "linear-gradient(135deg, #f472b6, #fb923c)" },
-        { id: "gpt-4o-mini", name: "GPT-4o-mini", icon: "✳", bg: "linear-gradient(135deg, #10b981, #0284c7)" },
-        { id: "gpt-4.1-mini", name: "GPT-4.1-mini", icon: "✳", bg: "linear-gradient(135deg, #38bdf8, #818cf8)" },
-        { id: "gemini-flash", name: "Gemini-Flash", icon: "✦", bg: "linear-gradient(135deg, #f8fafc, #e2e8f0)", fg: "#1e293b" }
-      ]
-    },
-    {
-      title: "Search bots",
-      models: [
-        { id: "gemini-3.5-flash", name: "Gemini-3.5-Flash", icon: "✦", bg: "linear-gradient(135deg, #f8fafc, #dbeafe)", fg: "#1e3a8a" },
-        { id: "perplexity-pro-search", name: "Perplexity-Pro-Search", icon: "❖", bg: "linear-gradient(135deg, #090d16, #0f172a)", fg: "#22d3ee" },
-        { id: "perplexity-adv-deep-research", name: "Perplexity-Adv-Deep-Research", icon: "❖", bg: "linear-gradient(135deg, #090d16, #1e293b)", fg: "#22d3ee" },
-        { id: "perplexity-sonar", name: "Perplexity-Sonar", icon: "❖", bg: "linear-gradient(135deg, #f8fafc, #e2e8f0)", fg: "#0f172a" }
-      ]
-    },
-    {
-      title: "Image bots",
-      models: [
-        { id: "gpt-image", name: "GPT-Image", icon: "🖼", bg: "linear-gradient(135deg, #2563eb, #1d4ed8)" },
-        { id: "nano-banana", name: "Nano-Banana", icon: "🍌", bg: "linear-gradient(135deg, #facc15, #f59e0b)", fg: "#090a10" },
-        { id: "gpt-5.4-image", name: "GPT-5.4-Image", icon: "🎨", bg: "linear-gradient(135deg, #db2777, #9333ea)" },
-        { id: "gpt-5.4-nano-img", name: "GPT-5.4-Nano-Img", icon: "✨", bg: "linear-gradient(135deg, #7c3aed, #ec4899)" }
-      ]
-    }
-  ];
+  const core = window.TinVinCore;
 
-  const ALL_MODELS = MODEL_CATEGORIES.flatMap(group => group.models);
-
-  const $ = id => document.getElementById(id);
-
-  async function postJSON(url, payload) {
-    if (window.TinVinCore?.postJSON) {
-      return window.TinVinCore.postJSON(url, payload);
-    }
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload)
-    });
-    return res.json();
+  if (!core) {
+    console.error("TinVinCore is not loaded.");
+    return;
   }
 
-  function extractText(result) {
-    if (window.TinVinCore?.extractText) {
-      return window.TinVinCore.extractText(result);
-    }
-    if (!result) return "";
-    return result.reply || result.response || result.text || result.output || "";
-  }
+  const { $, postJSON, extractText } = core;
 
   const history = [];
   let sending = false;
   let selectedFiles = [];
-  let selectedModel = ALL_MODELS[0];
-  let isChatFullscreen = false;
 
   const MAX_FILE_SIZE = 8 * 1024 * 1024;
   const MAX_FILES = 4;
 
+  // Shown when the daily limit is reached (translated into the user's language)
   const LIMIT_MESSAGE =
     "You have reached today's limit. Upgrade to Premium for more messages.";
 
+  // Shown when a Free user asks for an image
   const IMAGE_PLAN_MESSAGE =
     "Images are available in the Premium and Pro plans. Sign in or upgrade to use them.";
 
   function setStatus(message) {
     const status = $("chatStatus");
     if (status) status.textContent = message || "";
-  }
-
-  function ensureHubDom() {
-    const chatPage = $("chatPage");
-    if (!chatPage) return;
-
-    let hubView = $("modelHubView");
-    let activeView = $("activeChatView");
-    const existingLayout = chatPage.querySelector(":scope > .chat-layout");
-
-    if (!hubView) {
-      hubView = document.createElement("div");
-      hubView.id = "modelHubView";
-      hubView.className = "tv-model-hub";
-
-      const head = document.createElement("div");
-      head.className = "tv-hub-head";
-
-      const titleWrap = document.createElement("div");
-      const h2 = document.createElement("h2");
-      h2.textContent = "✧ AI Chat";
-      const p = document.createElement("p");
-      p.textContent = "Choose an AI model to start chatting";
-      titleWrap.append(h2, p);
-      head.appendChild(titleWrap);
-
-      const list = document.createElement("div");
-      list.id = "modelCategoriesList";
-      list.className = "model-categories-list";
-
-      hubView.append(head, list);
-      chatPage.prepend(hubView);
-    }
-
-    if (!activeView) {
-      activeView = document.createElement("div");
-      activeView.id = "activeChatView";
-      activeView.className = "active-chat-view";
-      activeView.hidden = true;
-
-      const fsBar = document.createElement("div");
-      fsBar.className = "tv-fs-bar";
-
-      const backBtn = document.createElement("button");
-      backBtn.id = "backToModelsBtn";
-      backBtn.type = "button";
-      backBtn.className = "tv-back-btn";
-      backBtn.textContent = "← Models";
-
-      const badge = document.createElement("div");
-      badge.className = "tv-active-model-badge";
-
-      const ico = document.createElement("span");
-      ico.id = "activeModelIcon";
-      ico.textContent = "💬";
-
-      const title = document.createElement("span");
-      title.id = "activeModelTitle";
-      title.textContent = "Assistant";
-
-      badge.append(ico, title);
-
-      const newBtn = $("newChatBtn");
-      if (newBtn) {
-        newBtn.classList.add("compact-new-btn");
-        fsBar.append(backBtn, badge, newBtn);
-      } else {
-        fsBar.append(backBtn, badge);
-      }
-
-      activeView.appendChild(fsBar);
-
-      if (existingLayout) {
-        activeView.appendChild(existingLayout);
-      }
-
-      chatPage.appendChild(activeView);
-    }
-  }
-
-  function updateModelUI() {
-    window.TinVinSelectedModel = selectedModel;
-
-    const badge = $("activeModelTitle");
-    if (badge) badge.textContent = selectedModel.name;
-
-    const ico = $("activeModelIcon");
-    if (ico) {
-      ico.textContent = selectedModel.icon;
-      ico.style.background = selectedModel.bg;
-      ico.style.color = selectedModel.fg || "#ffffff";
-    }
-
-    document.querySelectorAll("#chatPage .tv-model-card").forEach(card => {
-      card.classList.toggle("is-selected", card.dataset.modelId === selectedModel.id);
-    });
-  }
-
-  function setFullscreenState(open) {
-    ensureHubDom();
-    isChatFullscreen = Boolean(open);
-
-    const chatPage = $("chatPage");
-    const hubView = $("modelHubView");
-    const activeView = $("activeChatView");
-
-    if (chatPage) {
-      chatPage.hidden = false;
-      chatPage.classList.toggle("tv-chat-fullscreen", isChatFullscreen);
-      chatPage.style.setProperty(
-        "display",
-        isChatFullscreen ? "flex" : "",
-        isChatFullscreen ? "important" : ""
-      );
-      if (isChatFullscreen) {
-        chatPage.style.setProperty("position", "fixed", "important");
-        chatPage.style.setProperty("inset", "0", "important");
-        chatPage.style.setProperty("width", "100vw", "important");
-        chatPage.style.setProperty("height", "100dvh", "important");
-        chatPage.style.setProperty("z-index", "2147483647", "important");
-        chatPage.style.setProperty("background", "#080d1a", "important");
-      } else {
-        chatPage.style.removeProperty("position");
-        chatPage.style.removeProperty("inset");
-        chatPage.style.removeProperty("width");
-        chatPage.style.removeProperty("height");
-        chatPage.style.removeProperty("z-index");
-        chatPage.style.removeProperty("background");
-      }
-    }
-
-    if (hubView) {
-      hubView.hidden = isChatFullscreen;
-      hubView.style.display = isChatFullscreen ? "none" : "flex";
-    }
-
-    if (activeView) {
-      activeView.hidden = !isChatFullscreen;
-      activeView.style.display = isChatFullscreen ? "flex" : "none";
-    }
-
-    document.documentElement.classList.toggle("tv-lock-scroll", isChatFullscreen);
-    document.body.classList.toggle("tv-lock-scroll", isChatFullscreen);
-
-    if (isChatFullscreen) {
-      updateModelUI();
-      setTimeout(() => {
-        const chatHistoryEl = $("chatHistory");
-        if (chatHistoryEl) chatHistoryEl.scrollTop = chatHistoryEl.scrollHeight;
-        $("chatInput")?.focus();
-      }, 40);
-    }
-  }
-
-  function selectModelAndOpenChat(model) {
-    if (!model) return;
-    selectedModel = model;
-    updateModelUI();
-    setFullscreenState(true);
-  }
-
-  function backToModels() {
-    setFullscreenState(false);
-  }
-
-  function renderModelHub() {
-    ensureHubDom();
-    const listContainer = $("modelCategoriesList");
-    if (!listContainer) return;
-
-    listContainer.replaceChildren();
-
-    MODEL_CATEGORIES.forEach(category => {
-      const section = document.createElement("div");
-      section.className = "tv-category-block";
-
-      const header = document.createElement("div");
-      header.className = "tv-category-header";
-
-      const heading = document.createElement("h3");
-      heading.className = "tv-category-title";
-      heading.textContent = category.title;
-
-      header.appendChild(heading);
-
-      const grid = document.createElement("div");
-      grid.className = "tv-models-grid";
-
-      category.models.forEach(model => {
-        const card = document.createElement("button");
-        card.type = "button";
-        card.className = "tv-model-card";
-        card.dataset.modelId = model.id;
-        if (model.id === selectedModel.id) {
-          card.classList.add("is-selected");
-        }
-
-        const avatar = document.createElement("div");
-        avatar.className = "tv-model-avatar";
-        avatar.style.background = model.bg;
-        avatar.style.color = model.fg || "#ffffff";
-        avatar.textContent = model.icon;
-
-        const name = document.createElement("span");
-        name.className = "tv-model-name";
-        name.textContent = model.name;
-
-        card.append(avatar, name);
-        card.addEventListener("click", () => selectModelAndOpenChat(model));
-        grid.appendChild(card);
-      });
-
-      section.append(header, grid);
-      listContainer.appendChild(section);
-    });
   }
 
   function getImageSource(result) {
@@ -329,6 +59,8 @@
     return `data:${result.mimeType || result.mime_type || "image/png"};base64,${value}`;
   }
 
+  /* ---------- Copy button for code ---------- */
+
   async function copyText(text) {
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -337,6 +69,7 @@
       }
     } catch {}
 
+    // Fallback for browsers that block the clipboard API
     const area = document.createElement("textarea");
     area.value = text;
     area.setAttribute("readonly", "");
@@ -405,6 +138,7 @@
     bubble.appendChild(block);
   }
 
+  // Splits an answer into normal text and ``` code blocks
   function appendContent(bubble, content, role) {
     if (role !== "assistant" || !content.includes("```")) {
       const message = document.createElement("div");
@@ -510,12 +244,14 @@
     return messages;
   }
 
+  // Tell the cloud module (cloud.js) that the chat changed, so it can save it
   function notifyChanged() {
     window.TinVinTools?.onChange?.(
       history.map(turn => ({ user: turn.user, assistant: turn.assistant || "" }))
     );
   }
 
+  // Load a saved chat back into the screen
   function setHistory(turns) {
     history.length = 0;
 
@@ -679,6 +415,8 @@
     });
   }
 
+  // FLUX.2 Klein reference images must be smaller than 512x512.
+  // Convert images to PNG and resize the API copy only.
   async function resizeImageForFlux(file) {
     if (!file.type || !file.type.startsWith("image/")) return file;
 
@@ -758,9 +496,7 @@
 
     const result = await postJSON("/api/ai", {
       tool: "chat",
-      model: selectedModel.id,
-      modelId: selectedModel.id,
-      modelName: selectedModel.name,
+      model: window.TinVinChatModel?.current?.() || "auto",
       message,
       history: getApiHistory(),
       attachments: apiAttachments.map(file => ({
@@ -843,8 +579,8 @@
 
       setStatus(
         hasImage
-          ? `${selectedModel.name} is checking your image...`
-          : `${selectedModel.name} is thinking...`
+          ? "TinVin AI is checking your image..."
+          : "TinVin AI is thinking..."
       );
 
       const result = await askAI(userMessage, attachments);
@@ -863,11 +599,21 @@
       console.error("TinVin Chat error:", error);
 
       if (error.message === "limit_reached") {
+        // Daily limit reached: explain in the user's own language
+        // and open the Premium page
         const limitText = await (
           window.TinVinI18n?.t?.(LIMIT_MESSAGE) ?? LIMIT_MESSAGE
         );
 
         turn.assistant = limitText;
+        turn.assistantImage = "";
+
+        renderHistory();
+        setStatus("");
+        window.TinVinPremium?.open?.();
+      } else if (error.message === "model_requires_upgrade") {
+        turn.assistant =
+          "This model is only for a higher plan. Choose another model, or upgrade.";
         turn.assistantImage = "";
 
         renderHistory();
@@ -921,21 +667,11 @@
   }
 
   function initialize() {
-    ensureHubDom();
-    renderModelHub();
-    updateModelUI();
-    setFullscreenState(false);
     createAttachmentControls();
 
-    const backButton = $("backToModelsBtn");
     const sendButton = $("sendBtn");
     const input = $("chatInput");
     const newChatButton = $("newChatBtn");
-
-    if (backButton && backButton.dataset.chatReady !== "true") {
-      backButton.dataset.chatReady = "true";
-      backButton.addEventListener("click", backToModels);
-    }
 
     if (sendButton && sendButton.dataset.chatReady !== "true") {
       sendButton.dataset.chatReady = "true";
@@ -961,17 +697,6 @@
       newChatButton.dataset.chatReady = "true";
       newChatButton.addEventListener("click", newChat);
     }
-
-    document.querySelectorAll('[data-open="chat"]').forEach(trigger => {
-      if (trigger.dataset.tvHubHooked === "true") return;
-      trigger.dataset.tvHubHooked = "true";
-      trigger.addEventListener("click", () => {
-        setTimeout(() => {
-          renderModelHub();
-          setFullscreenState(false);
-        }, 30);
-      });
-    });
   }
 
   window.TinVinTools = window.TinVinTools || {};
@@ -982,9 +707,6 @@
     addBubble,
     renderHistory,
     setHistory,
-    selectModel: selectModelAndOpenChat,
-    backToModels,
-    getSelectedModel: () => ({ ...selectedModel }),
     getHistory: () => history.map(turn => ({ ...turn }))
   };
 
