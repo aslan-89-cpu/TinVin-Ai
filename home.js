@@ -83,13 +83,19 @@
 
   /* ---------- Microphone helper ---------- */
 
+    /* ---------- Microphone helper ---------- */
+
   let activeRecognition = null;
+  let manualStop = false;
 
   function startListening(options) {
     const { button, lang, say, onText } = options;
 
     if (activeRecognition) {
-      activeRecognition.stop();
+      manualStop = true;
+      try {
+        activeRecognition.stop();
+      } catch {}
       return;
     }
 
@@ -98,6 +104,7 @@
       return;
     }
 
+    manualStop = false;
     const recognition = new Recognition();
     recognition.lang = lang;
     recognition.interimResults = false;
@@ -117,16 +124,26 @@
     };
 
     recognition.onerror = event => {
-      if (event.error === "no-speech") {
+      const err = event?.error || "unknown";
+      button.classList.remove("listening");
+      activeRecognition = null;
+
+      if (err === "no-speech") {
         say("Nothing heard. Tap the microphone and speak right away.");
+      } else if (err === "aborted" && manualStop) {
+        say("");
+      } else if (err === "aborted") {
+        say("Voice input was stopped. Open in Safari or Chrome and try again.");
       } else {
-        say("Mic error: " + (event.error || "unknown"));
+        say("Mic error: " + err);
       }
+      manualStop = false;
     };
 
     recognition.onend = () => {
       button.classList.remove("listening");
       activeRecognition = null;
+      manualStop = false;
     };
 
     try {
@@ -134,6 +151,7 @@
     } catch (error) {
       button.classList.remove("listening");
       activeRecognition = null;
+      manualStop = false;
       say("Mic error: " + error.message);
     }
   }
