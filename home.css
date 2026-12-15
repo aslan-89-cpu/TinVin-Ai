@@ -2555,3 +2555,50 @@ html.kb-open #chatPage.cm-fullscreen {
 
   .chat-live-dots i { opacity: .8; }
 }
+
+/* ===== Translator: Clear looks like the "+" beside it (same height, same shape) ===== */
+#translatorPage .translator-compose #translatorClearBtn {
+  height: 44px !important;
+  min-height: 44px !important;
+  min-width: 44px !important;
+  padding: 0 18px !important;
+  border: 1px solid rgba(190, 210, 255, .3) !important;
+  border-radius: 14px !important;
+  background: rgba(255, 255, 255, .08) !important;
+  color: #eaf1ff !important;
+  font-size: 15px !important;
+  font-weight: 600 !important;
+  line-height: 1 !important;
+  opacity: 1 !important;
+  box-shadow: none !important;
+}
+
+/* no "lift" on touch, so it never sits higher than its neighbours */
+#translatorPage .translator-compose #translatorClearBtn:hover,
+#translatorPage .translator-compose #translatorClearBtn:active {
+  transform: none !important;
+  filter: none !important;
+}
+
+/* the picture preview uses the whole row, so it can no longer push the typing box and the
+   send button out of the card */
+#translatorPage .translator-compose .translator-image-tools {
+  grid-column: 1 / -1 !important;
+  width: 100% !important;
+  min-width: 0 !important;
+}
+
+/* the x on the attached picture matches the round x on the chat attachments */
+#translatorPage #translatorImagePreview button {
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, .16);
+  color: #fff;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
