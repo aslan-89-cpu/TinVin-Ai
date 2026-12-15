@@ -9,9 +9,11 @@
      GET /api/models/all    every model, with ?q= search, ?tier= and paging
 
    Logos: if a file like  vendor-logos/claude.svg  (or .png) is next to index.html,
-   it is shown in the round picture of that maker's models. If there is no file,
-   the round picture keeps its symbol or letter. The logos are not part of this app
-   (they belong to the companies), so only add the ones you are allowed to use.
+   it is shown in the round picture of that maker's models. The same file can also
+   sit directly next to index.html with  logo-  in front:  logo-claude.png
+   (easier to upload from a phone). If there is no file, the round picture keeps its
+   symbol or letter. The logos are not part of this app (they belong to the companies),
+   so only add the ones you are allowed to use.
 
    chat.js reads the choice with window.TinVinChatModel.current(). */
 (() => {
@@ -302,6 +304,7 @@
   /* ---------- the makers' logos (optional files) ---------- */
 
   const LOGO_DIR = "vendor-logos/";
+  const LOGO_PREFIX = "logo-";       // or next to index.html:  logo-claude.png
   const LOGO_TYPES = [".svg", ".png"];
   const OWN_ICON = "icon-192.png";   // the TinVin icon, shown for "Auto"
 
@@ -372,17 +375,20 @@
     if (key === "auto") {
       if (await canLoad(OWN_ICON)) found = { url: OWN_ICON, own: true };
     } else {
-      search:
+      // best first: each name in turn (gemini before google), .svg before .png,
+      // the vendor-logos folder before the main folder
+      const urls = [];
+
       for (const name of key.split("|")) {
         for (const type of LOGO_TYPES) {
-          const url = LOGO_DIR + name + type;
-
-          if (await canLoad(url)) {
-            found = { url, own: false };
-            break search;
-          }
+          urls.push(LOGO_DIR + name + type, LOGO_PREFIX + name + type);
         }
       }
+
+      const works = await Promise.all(urls.map(canLoad));
+      const index = works.findIndex(Boolean);
+
+      if (index >= 0) found = { url: urls[index], own: false };
     }
 
     logoMemo[key] = found;
