@@ -2214,3 +2214,344 @@ button.mp-empty { cursor: pointer; text-decoration: underline; }
   font-weight: 800;
   cursor: pointer;
 }
+
+/* ===== The screen stays fixed: no zooming (phones) ===== */
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+/* no pinch zoom and no double-tap zoom; scrolling still works */
+html, body, * {
+  touch-action: pan-x pan-y;
+}
+
+/* An iPhone zooms the whole page in when you tap a typing box with text smaller
+   than 16px, and often stays zoomed. So every typing box uses 16px. */
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]),
+textarea,
+select {
+  font-size: 16px !important;
+}
+
+#chatPage .chat-compose > #chatInput,
+#translatorPage .translator-compose #translatorInput {
+  line-height: 22px !important;
+}
+
+/* the hint text stays on one line, also on a very small phone */
+#chatInput::placeholder,
+#translatorInput::placeholder {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ===== Full-screen chat: always exactly the visible part of the screen =====
+   (chat-models.js writes --vvh and --vvt; they change when the keyboard opens) */
+body.cm-on {
+  overflow: hidden !important;
+  overscroll-behavior: none;
+}
+
+#chatPage.cm-fullscreen {
+  top: var(--vvt, 0px) !important;
+  bottom: auto !important;
+  height: var(--vvh, 100dvh) !important;
+  overscroll-behavior: contain;
+}
+
+/* the home-bar space under the box is not needed while the keyboard is open */
+html.kb-open #chatPage.cm-fullscreen {
+  padding-bottom: 10px !important;
+}
+
+/* ===== Chat messages ===== */
+#chatPage #chatHistory {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px !important;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* nothing in the list may be squeezed when the list is longer than the screen */
+#chatPage #chatHistory > * {
+  flex: 0 0 auto;
+}
+
+/* on a big screen the conversation is a centered column that is easy to read */
+@media (min-width: 900px) {
+  #chatPage #chatHistory {
+    padding: 22px max(24px, calc((100% - 880px) / 2)) !important;
+  }
+}
+
+#chatHistory .chat-bubble {
+  max-width: 92%;
+  padding: 11px 14px;
+  border-radius: 18px;
+  border: 1px solid rgba(190, 210, 255, .14);
+  color: #eef3ff;
+  font-size: 16px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+/* your message: on the right, blue-violet glass */
+#chatHistory .chat-bubble.user {
+  align-self: flex-end;
+  border-end-end-radius: 6px;
+  border-color: rgba(120, 180, 255, .35);
+  background: linear-gradient(135deg, rgba(64, 119, 220, .36), rgba(111, 77, 190, .3));
+}
+
+/* the answer: on the left, light glass, as wide as the list */
+#chatHistory .chat-bubble.assistant {
+  align-self: flex-start;
+  max-width: 100%;
+  border-end-start-radius: 6px;
+  background: rgba(255, 255, 255, .055);
+}
+
+/* the text keeps its line breaks; each message follows its own language direction */
+#chatHistory .chat-message {
+  white-space: pre-wrap;
+  unicode-bidi: plaintext;
+  text-align: start;
+}
+
+#chatHistory .chat-message + .chat-message,
+#chatHistory .chat-message + .code-block,
+#chatHistory .code-block + .chat-message,
+#chatHistory .code-block + .code-block,
+#chatHistory .chat-message + .chat-image,
+#chatHistory .chat-message + .chat-message-attachments {
+  margin-top: 8px;
+}
+
+/* code with a Copy button */
+#chatHistory .code-block {
+  direction: ltr;
+  text-align: left;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid rgba(150, 190, 255, .24);
+  background: rgba(3, 8, 20, .82);
+}
+
+#chatHistory .code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 8px 6px 14px;
+  border-bottom: 1px solid rgba(150, 190, 255, .16);
+  background: rgba(255, 255, 255, .06);
+  color: #a9b8d8;
+  font-size: 12px;
+}
+
+#chatHistory .code-lang {
+  letter-spacing: .3px;
+  text-transform: lowercase;
+}
+
+#chatHistory .code-copy {
+  min-height: 30px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(190, 210, 255, .3);
+  background: rgba(255, 255, 255, .08);
+  color: #eaf1ff;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+#chatHistory .code-copy.copied {
+  border-color: rgba(120, 230, 170, .6);
+  color: #aaf0c8;
+}
+
+#chatHistory .code-block pre {
+  margin: 0;
+  padding: 12px 14px;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  color: #e8f0ff;
+  font-size: 13.5px;
+  line-height: 1.6;
+  white-space: pre;
+  tab-size: 2;
+}
+
+#chatHistory .code-block code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+}
+
+/* pictures and files in a message */
+#chatHistory .chat-image {
+  display: block;
+  max-width: min(100%, 360px);
+  height: auto;
+  border-radius: 14px;
+}
+
+#chatHistory .chat-user-attachment {
+  max-height: 240px;
+  object-fit: cover;
+}
+
+#chatHistory .chat-message-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+#chatHistory .chat-file-item {
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, .09);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+/* the files you picked, above the box */
+.chat-attachment-preview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chat-attachment-preview:empty { display: none; }
+
+.chat-attachment-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 4px 5px 4px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(190, 210, 255, .2);
+  background: rgba(255, 255, 255, .09);
+  color: #eaf1ff;
+  font-size: 13px;
+}
+
+.chat-attachment-item span {
+  max-width: 55vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-attachment-item button {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, .16);
+  color: #fff;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+/* ===== "Thinking..." / "Searching the web..." under your question (like the Claude app) ===== */
+#chatHistory .chat-live {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  max-width: 100%;
+  padding: 4px 2px;
+  color: #b4c3e6;
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+.chat-live-spark {
+  flex: 0 0 auto;
+  font-size: 18px;
+  line-height: 1;
+  color: var(--tv-a, #7aa8ff);
+  animation: cl-spark 1.6s ease-in-out infinite;
+}
+
+.chat-live-text {
+  min-width: 0;
+  background: linear-gradient(100deg, #8d9cc4 25%, #ffffff 48%, #8d9cc4 72%);
+  background-size: 230% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+  unicode-bidi: plaintext;
+  animation: cl-shimmer 1.9s linear infinite;
+}
+
+.chat-live-dots {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-inline-start: -4px;
+}
+
+.chat-live-dots i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: .3;
+  animation: cl-dot 1.2s ease-in-out infinite;
+}
+
+.chat-live-dots i:nth-child(2) { animation-delay: .18s; }
+.chat-live-dots i:nth-child(3) { animation-delay: .36s; }
+
+.chat-live-time {
+  flex: 0 0 auto;
+  margin-inline-start: 2px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  opacity: .65;
+  unicode-bidi: plaintext;
+}
+
+.chat-live-time:empty { display: none; }
+
+@keyframes cl-spark {
+  0%, 100% { transform: scale(.82) rotate(0deg); opacity: .65; }
+  50% { transform: scale(1.15) rotate(90deg); opacity: 1; }
+}
+
+@keyframes cl-shimmer {
+  from { background-position: 130% 0; }
+  to { background-position: -90% 0; }
+}
+
+@keyframes cl-dot {
+  0%, 60%, 100% { opacity: .3; transform: translateY(0); }
+  30% { opacity: 1; transform: translateY(-3px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-live-spark,
+  .chat-live-text,
+  .chat-live-dots i {
+    animation: none;
+  }
+
+  .chat-live-text {
+    background: none;
+    -webkit-text-fill-color: currentColor;
+    color: inherit;
+  }
+
+  .chat-live-dots i { opacity: .8; }
+}
