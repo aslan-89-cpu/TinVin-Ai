@@ -215,6 +215,90 @@
 
   const pointsText = n => n + (n === 1 ? " pt" : " pts");
 
+  /* ---------- an older Worker sends less: fill in the rest ---------- */
+
+  // The featured models by key. A newer Worker sends all of this itself, an older one
+  // sends only key, label, points, allowed and requires.
+  const KNOWN = {
+    "free-fast":    { group: "free",   glyph: "⚡", short: "GPT-OSS 20B",      desc: "Fast and free",         vendor: "openai" },
+    "free-router":  { group: "free",   glyph: "∞",  short: "Free models",      desc: "Picks a free model",    vendor: "openrouter" },
+    "free-llama":   { group: "free",   glyph: "🦙", short: "Llama 3.3 70B",    desc: "Free, bigger model",    vendor: "meta-llama" },
+    "haiku":        { group: "budget", glyph: "✿",  short: "Haiku 5.5",        desc: "Fast and cheap",        vendor: "anthropic" },
+    "gpt-41-mini":  { group: "budget", glyph: "◐",  short: "GPT-4.1 mini",     desc: "OpenAI, quick answers", vendor: "openai" },
+    "gemini-flash": { group: "budget", glyph: "✦",  short: "Gemini 2.5 Flash", desc: "Google, thinks first",  vendor: "google" },
+    "gpt-5-mini":   { group: "budget", glyph: "◑",  short: "GPT-5 mini",       desc: "OpenAI, reasoning",     vendor: "openai" },
+    "sonnet":       { group: "strong", glyph: "◆",  short: "Sonnet 5.5",       desc: "Strong all-rounder",    vendor: "anthropic" },
+    "opus":         { group: "strong", glyph: "♛",  short: "Opus 5.5",         desc: "Very strong",           vendor: "anthropic" },
+    "fable":        { group: "strong", glyph: "✧",  short: "Fable 5.2",        desc: "Our strongest",         vendor: "anthropic" },
+    "sonar":        { group: "search", glyph: "⌕",  short: "Sonar",            desc: "Web search, sources",   vendor: "perplexity" },
+    "sonar-pro":    { group: "search", glyph: "⌖",  short: "Sonar Pro",        desc: "Deeper web search",     vendor: "perplexity" }
+  };
+
+  // the maker, guessed from a model's name
+  const VENDOR_HINTS = [
+    [/claude|anthropic/i, "anthropic"],
+    [/gpt|openai|\bo[134]\b/i, "openai"],
+    [/gemini|gemma|google/i, "google"],
+    [/llama|\bmeta\b/i, "meta-llama"],
+    [/grok|\bxai\b/i, "x-ai"],
+    [/mistral|mixtral|codestral|ministral/i, "mistralai"],
+    [/deepseek/i, "deepseek"],
+    [/qwen|qwq/i, "qwen"],
+    [/sonar|perplexity/i, "perplexity"],
+    [/nemotron|nvidia/i, "nvidia"],
+    [/\bphi-|microsoft|wizardlm/i, "microsoft"],
+    [/\bnova\b|amazon/i, "amazon"],
+    [/command|cohere/i, "cohere"],
+    [/\bglm\b|z\.ai/i, "z-ai"],
+    [/kimi|moonshot/i, "moonshotai"],
+    [/minimax/i, "minimax"],
+    [/hermes|nous/i, "nousresearch"],
+    [/jamba|ai21/i, "ai21"]
+  ];
+
+  function normalize(raw) {
+    if (!raw || typeof raw !== "object") return raw;
+
+    const m = { ...raw };
+    const known = KNOWN[m.key] || {};
+
+    // what the Worker did not send comes from the table above
+    Object.keys(known).forEach(name => {
+      if (m[name] === undefined || m[name] === null || m[name] === "") m[name] = known[name];
+    });
+
+    const label = String(m.label || m.short || m.key || "");
+
+    if (!m.label) m.label = label;
+
+    if (!m.short) {
+      m.short = label
+        .replace(/^[^:]{2,24}:\s*/, "")
+        .replace(/\s*\((?:free|fast|auto)[^)]*\)\s*$/i, "")
+        .trim() || label;
+    }
+
+    if (!m.vendor) {
+      const hint = VENDOR_HINTS.find(([pattern]) => pattern.test(label + " " + m.key));
+      m.vendor = hint ? hint[1] : "";
+    }
+
+    if (!m.requires) m.requires = m.points ? "premium" : "free";
+
+    if (!m.group) {
+      if (!m.points) m.group = "free";
+      else if (/sonar|perplexity/i.test(label)) m.group = "search";
+      else m.group = m.points <= 4 ? "budget" : "strong";
+    }
+
+    m.desc = m.desc || "";
+    m.glyph = m.glyph || "";
+
+    return m;
+  }
+
+  const normalizeAll = list => (Array.isArray(list) ? list : []).filter(Boolean).map(normalize);
+
   /* ---------- the makers' logos (optional files) ---------- */
 
   const LOGO_DIR = "vendor-logos/";
@@ -410,7 +494,7 @@
         "/api/models/all?limit=5&q=" + encodeURIComponent(key.slice(3))
       );
 
-      const found = (data.models || []).find(m => m.key === key);
+      const found = normalizeAll(data.models).find(m => m.key === key);
 
       if (!found || !found.allowed) resetToAuto();
       else saveChoice(found);
@@ -425,7 +509,7 @@
     try {
       const data = await getJSON("/api/models");
 
-      featured = data.models || [];
+      featured = normalizeAll(data.models);
       meta = {
         plan: data.plan,
         messages: data.messages,
@@ -476,7 +560,7 @@
       const data = await getJSON(path);
       if (id !== requestId) return;
 
-      list = list.concat(data.models || []);
+      list = list.concat(normalizeAll(data.models));
       listTotal = Number(data.total) || list.length;
     } catch (error) {
       if (id !== requestId) return;
@@ -531,7 +615,7 @@
     node.classList.remove("has-logo", "own-logo");
     node.textContent =
       m.glyph ||
-      (prettyVendor(m.vendor) || String(m.short || "?")).charAt(0).toUpperCase();
+      (prettyVendor(m.vendor) || String(m.short || m.label || m.key || "?")).charAt(0).toUpperCase();
 
     const key = logoKey(m);
     if (!key) return;
@@ -1057,7 +1141,8 @@
     current,
     refresh: loadFeatured,
     open: openSheet,
-    reset: resetToAuto
+    reset: resetToAuto,
+    info: currentInfo
   };
 
   // Back to Home (the chat closes, the Home screen opens)
@@ -1119,10 +1204,39 @@
     renderNote();
   }
 
+  /* Keeps the full-screen chat on the part of the screen you can see, also while the
+     keyboard is open (an iPhone slides the page up then, and the top of the chat is lost).
+     The numbers go into two CSS variables that home.css uses. */
+  function watchScreen() {
+    const root = document.documentElement;
+    const vv = window.visualViewport;
+
+    const fit = () => {
+      // (a browser that has not measured itself yet may say 0: then use the window)
+      const height = vv && vv.height >= 120 ? vv.height : window.innerHeight;
+      const top = vv && vv.height >= 120 ? Math.max(0, vv.offsetTop) : 0;   // (a bounce at the top can say less than 0)
+
+      root.style.setProperty("--vvh", Math.round(height) + "px");
+      root.style.setProperty("--vvt", Math.round(top) + "px");
+      root.classList.toggle("kb-open", window.innerHeight - height > 120);
+    };
+
+    fit();
+
+    if (vv) {
+      vv.addEventListener("resize", fit);
+      vv.addEventListener("scroll", fit);
+    }
+
+    window.addEventListener("resize", fit);
+    window.addEventListener("orientationchange", () => setTimeout(fit, 300));
+  }
+
   function initialize() {
     const chatPage = document.getElementById("chatPage");
     if (!chatPage || !window.TinVinCore) return;
 
+    watchScreen();
     build(chatPage);
     sync(chatPage);
 
