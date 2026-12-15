@@ -28,7 +28,7 @@
   <link rel="stylesheet" href="qr.css">
   <link rel="stylesheet" href="premium.css">
   <link rel="stylesheet" href="redesign.css?v=20261111">
-  <link rel="stylesheet" href="home.css?v=16">
+  <link rel="stylesheet" href="home.css?v=17">
 </head>
 
 <body>
@@ -216,6 +216,8 @@
       <p>Make TinVin AI yours.</p>
     </div>
 
+    <h2 class="settings-block-title">Device settings</h2>
+
     <div class="settings-grid">
       <div class="panel">
         <label for="themeSelect">Theme</label>
@@ -310,8 +312,79 @@
         <div id="languageStatus" class="status"></div>
       </div>
     </div>
+
+    <p class="settings-note">Your choice will only affect this device.</p>
+
+    <nav class="settings-links" aria-label="About TinVin AI">
+      <a class="settings-row" data-legal href="privacy.html" target="_blank" rel="noopener">Privacy policy</a>
+      <a class="settings-row" data-legal href="terms.html" target="_blank" rel="noopener">Terms of service</a>
+      <a class="settings-row" data-legal href="acceptable-use.html" target="_blank" rel="noopener">Acceptable use policy</a>
+      <a class="settings-row" id="contactLink" href="#" target="_blank" rel="noopener">Contact us</a>
+    </nav>
+
+    <section class="settings-account" id="settingsAccount" hidden>
+      <div class="account-who" id="accountWho" hidden>
+        <span>Signed in as</span>
+        <b class="account-name" id="accountName"></b>
+      </div>
+
+      <div id="accountSignedIn" hidden>
+        <button class="danger-link" id="accLogout" type="button">Log out</button>
+        <button class="danger-link" id="accLogoutAll" type="button">Log out of all devices</button>
+        <button class="danger-link" id="accDeleteChats" type="button">Delete all chats</button>
+        <button class="danger-link" id="accDeleteAccount" type="button">Delete account</button>
+      </div>
+
+      <div id="accountSignedOut" hidden>
+        <p class="settings-note">Log in to save your chats and open them on all your devices.</p>
+        <button class="primary-link" id="accLogin" type="button">Log in with Google</button>
+      </div>
+
+      <div id="accountStatus" class="account-status" role="status" aria-live="polite"></div>
+    </section>
+
+    <div class="settings-version" id="appVersion"></div>
   </section>
 
+</div>
+
+<div id="legalLayer" class="legal-layer" hidden>
+  <div class="legal-bar">
+    <button id="legalBack" class="back-btn" type="button">← Back</button>
+    <div id="legalTitle" class="legal-title"></div>
+  </div>
+  <iframe id="legalFrame" class="legal-frame" title="TinVin AI" src="about:blank"></iframe>
+</div>
+
+<div id="confirmLayer" class="confirm-layer" hidden>
+  <div class="confirm-card" role="dialog" aria-modal="true">
+    <div class="confirm-block" data-confirm="logoutAll" hidden>
+      <h3>Log out of all devices?</h3>
+      <p>You will be logged out on this phone and on every other device where you use TinVin AI. Other devices are logged out the next time they open the app.</p>
+      <div class="confirm-actions">
+        <button class="confirm-cancel" type="button">Cancel</button>
+        <button class="confirm-ok danger" type="button">Log out everywhere</button>
+      </div>
+    </div>
+
+    <div class="confirm-block" data-confirm="deleteChats" hidden>
+      <h3>Delete all chats?</h3>
+      <p>All your saved chats will be permanently deleted from your account. This cannot be undone.</p>
+      <div class="confirm-actions">
+        <button class="confirm-cancel" type="button">Cancel</button>
+        <button class="confirm-ok danger" type="button">Delete chats</button>
+      </div>
+    </div>
+
+    <div class="confirm-block" data-confirm="deleteAccount" hidden>
+      <h3>Delete your account?</h3>
+      <p>Your account and all your saved chats will be permanently deleted. This cannot be undone. You may be asked to choose your Google account again to confirm.</p>
+      <div class="confirm-actions">
+        <button class="confirm-cancel" type="button">Cancel</button>
+        <button class="confirm-ok danger" type="button">Delete account</button>
+      </div>
+    </div>
+  </div>
 </div>
 
 <script src="app.js" defer></script>
@@ -322,8 +395,9 @@
 <script src="upgrade.js?v=4" defer></script>
 <script src="home.js?v=2" defer></script>
 <script src="composer.js?v=2" defer></script>
-<script type="module" src="cloud.js?v=2"></script>
+<script type="module" src="cloud.js?v=3"></script>
 <script src="i18n.js?v=1" defer></script>
+<script src="settings.js?v=1" defer></script>
 
 </body>
 </html>
