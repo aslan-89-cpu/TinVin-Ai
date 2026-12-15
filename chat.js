@@ -1,5 +1,6 @@
 /* TinVin AI - Chat, Vision, Image Generation and Editing
-   + code blocks with a Copy button */
+   + code blocks with a Copy button
+   + a "Thinking..." / "Searching the web..." line while the answer is on its way */
 
 (() => {
   "use strict";
@@ -47,6 +48,153 @@
     } catch {
       return text;
     }
+  }
+
+  /* ---------- "Thinking..." line under your question (like the Claude app) ---------- */
+
+  // [seconds since sending, text]. The texts are translated into the interface language.
+  const LIVE_STEPS = {
+    text: [
+      [0, "Thinking"],
+      [10, "Still thinking"],
+      [30, "This is taking longer than usual"]
+    ],
+    search: [
+      [0, "Searching the web"],
+      [10, "Still searching"],
+      [30, "This is taking longer than usual"]
+    ],
+    image: [
+      [0, "Looking at your image"],
+      [10, "Still looking at your image"],
+      [30, "This is taking longer than usual"]
+    ]
+  };
+
+  let live = null;      // the line that is on the screen now
+  let liveWords = {};   // English text -> interface language
+  let liveLang = "";    // the language liveWords is for
+
+  // Translates the texts of the line ahead of time (the answers are saved on the phone),
+  // so the line is in your language the moment a message is sent
+  async function prepareLiveWords() {
+    const lang = window.TinVinI18n?.language?.() || "English";
+
+    if (lang === liveLang) return;
+
+    liveLang = lang;
+    liveWords = {};
+
+    if (lang === "English" || typeof window.TinVinI18n?.translateMany !== "function") {
+      return;
+    }
+
+    const texts = [...new Set(Object.values(LIVE_STEPS).flat().map(step => step[1]))];
+
+    try {
+      const out = await window.TinVinI18n.translateMany(texts);
+
+      // another language was chosen while we waited
+      if ((window.TinVinI18n?.language?.() || "English") !== lang) return;
+
+      let worked = false;
+
+      texts.forEach((text, index) => {
+        if (out && out[index] && out[index] !== text) {
+          liveWords[text] = out[index];
+          worked = true;
+        }
+      });
+
+      // nothing came back (no internet?): try again next time
+      if (!worked) liveLang = "";
+    } catch {
+      if (liveLang === lang) liveLang = "";
+    }
+  }
+
+  // Which words fit this message: a search model searches, a picture is looked at
+  function liveKind(hasImage) {
+    if (hasImage) return "image";
+
+    const info = window.TinVinChatModel?.info?.() || {};
+    const text = [info.key, info.group, info.vendor, info.short].join(" ").toLowerCase();
+
+    return /search|perplexity|sonar/.test(text) ? "search" : "text";
+  }
+
+  function tickLive() {
+    if (!live) return;
+
+    const seconds = Math.floor((Date.now() - live.started) / 1000);
+    const steps = LIVE_STEPS[live.kind] || LIVE_STEPS.text;
+
+    let english = steps[0][1];
+
+    steps.forEach(item => {
+      if (seconds >= item[0]) english = item[1];
+    });
+
+    // (the translated words may arrive a moment after the line was drawn)
+    const wanted = liveWords[english] || english;
+    if (live.label.textContent !== wanted) live.label.textContent = wanted;
+
+    live.time.textContent = seconds >= 10 ? seconds + "s" : "";
+  }
+
+  function startLive(kind) {
+    stopLive();
+
+    const node = document.createElement("div");
+    node.className = "chat-live";
+    node.setAttribute("role", "status");
+    node.setAttribute("aria-live", "polite");
+
+    const spark = document.createElement("span");
+    spark.className = "chat-live-spark";
+    spark.setAttribute("aria-hidden", "true");
+    spark.textContent = "✧";
+
+    const label = document.createElement("span");
+    label.className = "chat-live-text";
+
+    const dots = document.createElement("span");
+    dots.className = "chat-live-dots";
+    dots.setAttribute("aria-hidden", "true");
+    dots.append(
+      document.createElement("i"),
+      document.createElement("i"),
+      document.createElement("i")
+    );
+
+    const time = document.createElement("span");
+    time.className = "chat-live-time";
+    time.setAttribute("aria-hidden", "true");
+
+    node.append(spark, label, dots, time);
+
+    live = { node, label, time, kind, started: Date.now(), timer: 0 };
+
+    tickLive();
+    live.timer = setInterval(tickLive, 1000);
+
+    const container = $("chatHistory");
+
+    if (container) {
+      container.appendChild(node);
+      container.scrollTop = container.scrollHeight;
+    }
+
+    // get the words ready for the next message if the language changed
+    prepareLiveWords();
+  }
+
+  function stopLive() {
+    if (!live) return;
+
+    clearInterval(live.timer);
+    live.node.remove();
+    live = null;
   }
 
   function setStatus(message) {
@@ -247,6 +395,9 @@
         addBubble("assistant", turn.assistant);
       }
     });
+
+    // the "Thinking..." line stays while we wait for the answer
+    if (live) container.appendChild(live.node);
 
     container.scrollTop = container.scrollHeight;
   }
@@ -598,13 +749,13 @@
         file.type && file.type.startsWith("image/")
       );
 
-      setStatus(
-        hasImage
-          ? "TinVin AI is checking your image..."
-          : "TinVin AI is thinking..."
-      );
+      // "Thinking..." under your question, like the Claude app
+      setStatus("");
+      startLive(liveKind(hasImage));
 
       const result = await askAI(userMessage, attachments);
+
+      stopLive();
 
       if (result.type === "image") {
         turn.assistantImage = result.image;
@@ -617,6 +768,7 @@
       renderHistory();
       setStatus("");
     } catch (error) {
+      stopLive();
       console.error("TinVin Chat error:", error);
 
       if (error.message === "limit_reached") {
@@ -676,6 +828,7 @@
         setStatus("Message could not be completed.");
       }
     } finally {
+      stopLive();
       sending = false;
 
       if (sendButton) sendButton.disabled = false;
@@ -737,6 +890,17 @@
       newChatButton.dataset.chatReady = "true";
       newChatButton.addEventListener("click", newChat);
     }
+
+    // the words of the "Thinking..." line, in the interface language (i18n.js loads after this file)
+    if (document.readyState === "complete") {
+      setTimeout(prepareLiveWords, 1200);
+    } else {
+      window.addEventListener("load", () => setTimeout(prepareLiveWords, 1200));
+    }
+
+    $("interfaceLang")?.addEventListener("change", () => {
+      setTimeout(prepareLiveWords, 1500);
+    });
   }
 
   window.TinVinTools = window.TinVinTools || {};
