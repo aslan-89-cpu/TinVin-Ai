@@ -2639,3 +2639,138 @@ html.kb-open #chatPage.cm-fullscreen {
   line-height: 1.5 !important;
   text-align: center !important;
 }
+
+/* ===== Side drawer: the top part (title, menu, your name) stays still - only the History list scrolls ===== */
+#mainSidebar {
+  display: flex !important;
+  flex-direction: column !important;
+  overflow: hidden !important;            /* the drawer itself never scrolls */
+  overscroll-behavior: contain;
+  padding-bottom: calc(22px + env(safe-area-inset-bottom, 0px)) !important;
+}
+
+#mainSidebar .sidebar-header,
+#mainSidebar .sidebar-menu,
+#mainSidebar #authBox {
+  flex: 0 0 auto;                         /* these never shrink and never move */
+}
+
+#mainSidebar #historyList:not([hidden]) {
+  flex: 1 1 auto;                         /* takes all the room that is left ... */
+  min-height: 0;
+  max-height: none !important;            /* (replaces the old 40vh / 45vh limit) */
+  overflow-y: auto !important;            /* ... and is the only thing that scrolls */
+  overscroll-behavior: contain;           /* the end of the list does not push the drawer or the page */
+  -webkit-overflow-scrolling: touch;
+  align-content: start;
+  grid-auto-rows: max-content;
+  padding: 4px 4px 8px;
+}
+
+/* a phone / tablet: the page behind the open drawer stays still too */
+@media (hover: none) and (pointer: coarse) {
+  html body.sidebar-open {
+    overflow: hidden !important;
+    overscroll-behavior: none;
+  }
+
+  /* (separate rules: a browser that does not know :has() must still apply the one above) */
+  html:has(body.sidebar-open) {
+    overflow: hidden !important;
+    overscroll-behavior: none;
+  }
+
+  body.sidebar-open:has(#homePanel:not([hidden])) {
+    overflow: hidden !important;
+    overscroll-behavior: none;
+  }
+}
+
+/* shorter screens (most phones, with the browser bars showing): tighter spacing, so the History list gets real room */
+@media (max-height: 820px) {
+  #mainSidebar {
+    gap: 10px !important;
+    padding-top: 14px !important;
+    padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px)) !important;
+  }
+
+  #mainSidebar .sidebar-header {
+    padding: 2px 6px 8px !important;
+  }
+
+  #mainSidebar .sidebar-header .sidebar-bottom {
+    padding: 10px 14px !important;
+  }
+
+  #mainSidebar .sidebar-menu {
+    gap: 3px !important;
+  }
+
+  #mainSidebar .sidebar-menu .menu-item {
+    min-height: 44px !important;
+    padding-top: 10px !important;
+    padding-bottom: 10px !important;
+  }
+
+  /* name on the left, Sign out on the right: one row instead of two */
+  #mainSidebar #authBox {
+    margin-top: 0 !important;
+    padding: 8px 10px !important;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 10px;
+  }
+
+  #mainSidebar #authBox > :only-child {
+    grid-column: 1 / -1;
+  }
+
+  #mainSidebar #authBox .auth-name {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
+
+  #mainSidebar #authBox .auth-btn {
+    min-height: 36px;
+  }
+
+  #mainSidebar #historyList:not([hidden]) {
+    margin-top: 0;
+  }
+}
+
+/* very short screens (small phones with the browser bars showing): a little tighter still */
+@media (max-height: 640px) {
+  #mainSidebar {
+    gap: 8px !important;
+    padding-top: 12px !important;
+  }
+
+  #mainSidebar .sidebar-header .sidebar-bottom {
+    padding: 8px 12px !important;
+  }
+
+  #mainSidebar .sidebar-menu .menu-item {
+    min-height: 40px !important;
+    padding-top: 8px !important;
+    padding-bottom: 8px !important;
+  }
+
+  #mainSidebar #authBox {
+    padding: 6px 10px !important;
+  }
+}
+
+/* a phone on its side: there is no room to pin the top part, so the whole drawer scrolls (one scroller only) */
+@media (max-height: 520px) {
+  #mainSidebar {
+    overflow-y: auto !important;
+  }
+
+  #mainSidebar #historyList:not([hidden]) {
+    flex: 0 0 auto;
+    overflow: visible !important;
+  }
+}
