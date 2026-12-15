@@ -1,10 +1,31 @@
-/* TinVin AI - Translator "+" menu (Camera / Gallery / File) */
+/* TinVin AI - the "+" button (Translator and AI Chat)
+
+   One tap opens the phone's own picker straight away.
+   On iPhone that is: Photo Library / Take Photo / Choose Files.
+   (The extra Camera / Gallery / File menu was removed on purpose,
+   because the phone already shows those choices itself.) */
 (() => {
+  function makePlusButton(onTap) {
+    const wrap = document.createElement("div");
+    wrap.className = "plus-wrap";
+
+    const plusBtn = document.createElement("button");
+    plusBtn.type = "button";
+    plusBtn.className = "plus-btn";
+    plusBtn.textContent = "+";
+    plusBtn.setAttribute("aria-label", "Add photo or file");
+    plusBtn.addEventListener("click", onTap);
+
+    wrap.appendChild(plusBtn);
+    return wrap;
+  }
+
   function findByText(root, word) {
     return [...root.querySelectorAll("button")]
       .find(b => b.textContent.includes(word));
   }
 
+  /* Translator: "+" opens the picker for the image to translate */
   function setupTranslatorPlus() {
     const composer = document.querySelector("#translatorPage .translator-compose");
     if (!composer) return false;
@@ -18,60 +39,15 @@
     attach.classList.add("tr-hidden");
     camera.classList.add("tr-hidden");
 
-    const wrap = document.createElement("div");
-    wrap.className = "plus-wrap";
+    composer.insertBefore(
+      makePlusButton(() => attach.click()),
+      composer.firstChild
+    );
 
-    const plusBtn = document.createElement("button");
-    plusBtn.type = "button";
-    plusBtn.className = "plus-btn";
-    plusBtn.textContent = "+";
-    plusBtn.setAttribute("aria-label", "Add");
-
-    const menu = document.createElement("div");
-    menu.className = "plus-menu";
-    menu.hidden = true;
-
-    const items = [
-      { label: "📷  Camera", action: () => camera.click() },
-      { label: "🖼  Gallery", action: () => attach.click() },
-      { label: "📎  File", action: () => attach.click() }
-    ];
-
-    items.forEach(item => {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "plus-item";
-      b.textContent = item.label;
-      b.addEventListener("click", () => {
-        menu.hidden = true;
-        item.action();
-      });
-      menu.appendChild(b);
-    });
-
-    plusBtn.addEventListener("click", event => {
-      event.stopPropagation();
-      menu.hidden = !menu.hidden;
-    });
-
-    document.addEventListener("click", event => {
-      if (!wrap.contains(event.target)) menu.hidden = true;
-    });
-
-    wrap.append(plusBtn, menu);
-    composer.insertBefore(wrap, composer.firstChild);
     return true;
   }
 
-  let tries = 0;
-  const timer = setInterval(() => {
-    tries++;
-    if (setupTranslatorPlus() || tries > 60) clearInterval(timer);
-  }, 250);
-})();
-
-/* AI Chat: "+" menu (Camera / Gallery / File) on the left */
-(() => {
+  /* AI Chat: "+" opens the picker for photos and documents */
   function setupChatPlus() {
     const composer = document.querySelector("#chatPage .chat-compose");
     if (!composer) return false;
@@ -79,75 +55,29 @@
 
     const controls = composer.querySelector(".chat-attachment-controls");
     const fileInput = composer.querySelector('input[type="file"]:not([capture])');
-    const cameraInput = composer.querySelector('input[type="file"][capture]');
-    if (!controls || !fileInput || !cameraInput) return false;
+    if (!controls || !fileInput) return false;
 
     composer.dataset.plusReady = "true";
 
-    const wrap = document.createElement("div");
-    wrap.className = "plus-wrap";
+    composer.insertBefore(
+      makePlusButton(() => fileInput.click()),
+      composer.firstChild
+    );
 
-    const plusBtn = document.createElement("button");
-    plusBtn.type = "button";
-    plusBtn.className = "plus-btn";
-    plusBtn.textContent = "+";
-    plusBtn.setAttribute("aria-label", "Add");
-
-    const menu = document.createElement("div");
-    menu.className = "plus-menu";
-    menu.hidden = true;
-
-    const galleryInput = document.createElement("input");
-    galleryInput.type = "file";
-    galleryInput.accept = "image/*";
-    galleryInput.multiple = true;
-    galleryInput.hidden = true;
-    composer.appendChild(galleryInput);
-
-    galleryInput.addEventListener("change", () => {
-      const dt = new DataTransfer();
-      Array.from(galleryInput.files || []).forEach(f => dt.items.add(f));
-      fileInput.files = dt.files;
-      fileInput.dispatchEvent(new Event("change"));
-      galleryInput.value = "";
-    });
-
-    const items = [
-      { label: "📷  Camera", action: () => cameraInput.click() },
-      { label: "🖼  Gallery", action: () => galleryInput.click() },
-      { label: "📎  File", action: () => fileInput.click() }
-    ];
-
-    items.forEach(item => {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "plus-item";
-      b.textContent = item.label;
-      b.addEventListener("click", () => {
-        menu.hidden = true;
-        item.action();
-      });
-      menu.appendChild(b);
-    });
-
-    plusBtn.addEventListener("click", e => {
-      e.stopPropagation();
-      menu.hidden = !menu.hidden;
-    });
-
-    document.addEventListener("click", e => {
-      if (!wrap.contains(e.target)) menu.hidden = true;
-    });
-
-    wrap.append(plusBtn, menu);
-    composer.insertBefore(wrap, composer.firstChild);
     composer.insertBefore(controls, document.getElementById("sendBtn"));
     return true;
   }
 
-  let tries = 0;
-  const timer = setInterval(() => {
-    tries++;
-    if (setupChatPlus() || tries > 60) clearInterval(timer);
-  }, 250);
+  /* The pages are built a moment after the app starts: try for ~15 seconds */
+  function whenReady(setup) {
+    let tries = 0;
+
+    const timer = setInterval(() => {
+      tries++;
+      if (setup() || tries > 60) clearInterval(timer);
+    }, 250);
+  }
+
+  whenReady(setupTranslatorPlus);
+  whenReady(setupChatPlus);
 })();
