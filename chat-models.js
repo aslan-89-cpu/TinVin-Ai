@@ -1,81 +1,1071 @@
-/* TinVin AI - full-screen AI Chat with a model picker.
-   Reads the model list from the Worker (/api/models) and remembers the
-   person's choice. chat.js reads it with window.TinVinChatModel.current(). */
+/* TinVin AI - AI Chat in full screen, with a Poe-style model picker.
+
+   The bar at the top of the chat shows the chosen model. Tapping it opens a
+   sheet with model cards in sections (Free, Budget-friendly, Strongest, Web
+   search), a search box, and "See all models" (every model the Worker knows).
+
+   The Worker sends the lists:
+     GET /api/models        the featured models (the sections)
+     GET /api/models/all    every model, with ?q= search, ?tier= and paging
+
+   Logos: if a file like  vendor-logos/claude.svg  (or .png) is next to index.html,
+   it is shown in the round picture of that maker's models. If there is no file,
+   the round picture keeps its symbol or letter. The logos are not part of this app
+   (they belong to the companies), so only add the ones you are allowed to use.
+
+   chat.js reads the choice with window.TinVinChatModel.current(). */
 (() => {
   "use strict";
 
   const KEY = "tinvin_chat_model";
-  const PLAN_NAMES = { anonymous: "Not signed in", free: "Free", premium: "Premium", pro: "Pro" };
+  const INFO_KEY = "tinvin_chat_model_info";
+  const PAGE_SIZE = 30;
 
-  let models = [];
-  let select = null;
+  /* ---------- texts (translated into the interface language) ---------- */
+
+  const T = {
+    choose: "Choose a model",
+    allModels: "All models",
+    search: "Search models",
+    recommended: "Recommended",
+    auto: "Auto",
+    autoName: "Auto (recommended)",
+    autoDesc: "TinVin picks the best model for each message",
+    seeAll: "See all models",
+    more: "Load more",
+    loading: "Loading...",
+    none: "No models found",
+    failed: "Could not load the models. Tap to try again.",
+    all: "All",
+    free: "Free",
+    left: "left today",
+    used: "Used up today",
+    needPremium: "This model needs the Premium plan.",
+    needPro: "This model needs the Pro plan.",
+    upgrade: "Upgrade",
+    usedMsg: "You used all messages for this model today. Choose another model.",
+    messages: "messages",
+    points: "points",
+    notSigned: "Not signed in",
+    signIn: "sign in for more",
+    back: "Back",
+    close: "Close",
+    clear: "Clear",
+    chooseAria: "Choose AI model"
+  };
+
+  const GROUPS = {
+    free: { title: "Free models", sub: "No points used" },
+    budget: { title: "Budget-friendly", sub: "Cheap and quick" },
+    strong: { title: "Strongest models", sub: "The best answers" },
+    search: { title: "Web search", sub: "Looks things up and shows sources" },
+    other: { title: "More models", sub: "" }
+  };
+
+  // Paid people see the strong models first, Free people see the free ones first
+  const ORDER_PAID = ["strong", "budget", "search", "free", "other"];
+  const ORDER_FREE = ["free", "budget", "strong", "search", "other"];
+
+  const GROUP_HUE = { auto: 232, free: 160, budget: 205, strong: 262, search: 28 };
+
+  /* ---------- state ---------- */
+
+  let featured = [];       // from /api/models
+  let meta = null;         // { plan, messages, points, total }
+  let loadError = false;
+
+  let list = [];           // from /api/models/all (the "See all" view and search)
+  let listTotal = 0;
+  let listLoading = false;
+
+  let query = "";
+  let tier = "all";
+  let browseAll = false;
+  let requestId = 0;
+
+  let words = {};          // English text -> translated text
+  let wordsLang = "";
+
+  // screen parts
+  let chip = null;
+  let chipAva = null;
+  let chipName = null;
   let note = null;
 
-  function current() {
-    return (select && select.value) || localStorage.getItem(KEY) || "auto";
+  let overlay = null;
+  let sheet = null;
+  let titleEl = null;
+  let backBtn = null;
+  let searchInput = null;
+  let clearBtn = null;
+  let planEl = null;
+  let tiersEl = null;
+  let bodyEl = null;
+  let toastEl = null;
+  let toastTimer = 0;
+  let searchTimer = 0;
+
+  /* ---------- small helpers ---------- */
+
+  const store = {
+    get(name) {
+      try { return localStorage.getItem(name); } catch { return null; }
+    },
+    set(name, value) {
+      try { localStorage.setItem(name, value); } catch {}
+    },
+    del(name) {
+      try { localStorage.removeItem(name); } catch {}
+    }
+  };
+
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = text;
+    return node;
   }
 
-  window.TinVinChatModel = { current, refresh: loadModels };
+  const tr = text => words[text] || text;
 
-  function fillSelect() {
-    if (!select) return;
-
-    const saved = select.value || localStorage.getItem(KEY) || "auto";
-    select.replaceChildren();
-
-    const auto = document.createElement("option");
-    auto.value = "auto";
-    auto.textContent = "Auto (recommended)";
-    select.appendChild(auto);
-
-    models.forEach(m => {
-      const option = document.createElement("option");
-      option.value = m.key;
-
-      const points = m.points ? " · " + m.points + " pts" : " · free";
-      const lock = m.allowed ? "" : " 🔒 " + (m.requires === "pro" ? "Pro" : "Premium");
-
-      option.textContent = m.label + points + lock;
-      option.disabled = !m.allowed;
-      select.appendChild(option);
-    });
-
-    const usable = [...select.options].some(o => o.value === saved && !o.disabled);
-    select.value = usable ? saved : "auto";
+  // Every text of the picker (they are translated when the sheet opens)
+  function sheetTexts(extra) {
+    return [
+      ...Object.values(T),
+      ...Object.values(GROUPS).flatMap(group => [group.title, group.sub]),
+      ...(extra || [])
+    ];
   }
 
-  function planText(data) {
-    let text = (PLAN_NAMES[data.plan] || data.plan) +
-      " · messages " + data.messages.used + "/" + data.messages.limit;
+  // Translates the given English texts into the interface language
+  // (the answers are saved on the phone, so the Worker is asked only once)
+  async function localize(texts) {
+    const lang = window.TinVinI18n?.language?.() || "English";
 
-    if (data.points) {
-      text += " · points " + data.points.used + "/" + data.points.limit;
+    if (lang !== wordsLang) {
+      words = {};
+      wordsLang = lang;
     }
 
-    if (data.plan === "anonymous") text += " · sign in for more";
-    return text;
+    if (lang === "English" || typeof window.TinVinI18n?.translateMany !== "function") {
+      return;
+    }
+
+    const todo = [...new Set((texts || []).filter(Boolean))].filter(text => !words[text]);
+    if (!todo.length) return;
+
+    try {
+      const out = await window.TinVinI18n.translateMany(todo);
+      todo.forEach((text, index) => {
+        if (out && out[index]) words[text] = out[index];
+      });
+    } catch (error) {
+      console.warn("Could not translate the model picker:", error);
+    }
   }
 
-  async function loadModels() {
+  async function getJSON(path) {
+    const response = await fetch(window.TinVinCore.API_BASE + path);
+    let data = null;
+
     try {
-      const response = await fetch(window.TinVinCore.API_BASE + "/api/models");
-      const data = await response.json();
+      data = await response.json();
+    } catch {}
 
-      if (!data.ok) return;
+    if (!data || data.ok === false) {
+      throw new Error((data && data.error) || "HTTP " + response.status);
+    }
 
-      models = data.models || [];
-      fillSelect();
+    return data;
+  }
 
-      if (note) note.textContent = planText(data);
+  const isOpen = () => !!overlay && !overlay.hidden;
+  const inListMode = () => !!query || browseAll;
+  const isUsedUp = m => !!(m.perDay && (m.usedToday || 0) >= m.perDay);
+
+  // The makers' names as people write them (any other name just gets a capital letter)
+  const VENDORS = {
+    openai: "OpenAI",
+    anthropic: "Anthropic",
+    google: "Google",
+    "meta-llama": "Meta",
+    meta: "Meta",
+    mistralai: "Mistral AI",
+    deepseek: "DeepSeek",
+    qwen: "Qwen",
+    "x-ai": "xAI",
+    cohere: "Cohere",
+    nvidia: "NVIDIA",
+    microsoft: "Microsoft",
+    amazon: "Amazon",
+    perplexity: "Perplexity",
+    "z-ai": "Z.AI",
+    moonshotai: "Moonshot AI",
+    minimax: "MiniMax",
+    nousresearch: "Nous Research",
+    ai21: "AI21 Labs",
+    openrouter: "OpenRouter"
+  };
+
+  function prettyVendor(vendor) {
+    const key = String(vendor || "").toLowerCase();
+    if (!key) return "";
+    return VENDORS[key] || key.charAt(0).toUpperCase() + key.slice(1);
+  }
+
+  const pointsText = n => n + (n === 1 ? " pt" : " pts");
+
+  /* ---------- the makers' logos (optional files) ---------- */
+
+  const LOGO_DIR = "vendor-logos/";
+  const LOGO_TYPES = [".svg", ".png"];
+  const OWN_ICON = "icon-192.png";   // the TinVin icon, shown for "Auto"
+
+  // maker name from the Worker -> the name of the logo file (without .svg / .png)
+  const LOGO_FILE = {
+    anthropic: "claude",
+    openai: "openai",
+    google: "google",
+    "x-ai": "grok",
+    "meta-llama": "meta",
+    mistralai: "mistral",
+    deepseek: "deepseek",
+    qwen: "qwen",
+    perplexity: "perplexity",
+    nvidia: "nvidia",
+    microsoft: "microsoft",
+    amazon: "amazon",
+    cohere: "cohere",
+    "z-ai": "zai",
+    moonshotai: "moonshot",
+    minimax: "minimax",
+    nousresearch: "nous",
+    ai21: "ai21"
+  };
+
+  const imageChecks = {};   // web address -> promise: does this picture load?
+  const logoMemo = {};      // logo key -> { url, own } or null (no logo)
+  let avatarCount = 0;
+
+  function canLoad(url) {
+    if (!imageChecks[url]) {
+      imageChecks[url] = new Promise(resolve => {
+        const probe = new Image();
+        probe.onload = () => resolve(true);
+        probe.onerror = () => resolve(false);
+        probe.src = url;
+      });
+    }
+
+    return imageChecks[url];
+  }
+
+  // The logo file names to look for, best first
+  function logoNames(m) {
+    const vendor = String(m.vendor || "").toLowerCase();
+    if (!vendor || vendor === "openrouter") return [];
+
+    const names = [];
+
+    // Gemini has its own file, other Google models use the Google one
+    if (vendor === "google" && /gemini/i.test((m.label || "") + " " + (m.short || ""))) {
+      names.push("gemini");
+    }
+
+    names.push(LOGO_FILE[vendor] || vendor.replace(/[^a-z0-9]/g, ""));
+    return names.filter(Boolean);
+  }
+
+  const logoKey = m => (m.key === "auto" ? "auto" : logoNames(m).join("|"));
+
+  async function findLogo(m) {
+    const key = logoKey(m);
+    if (!key) return null;
+    if (key in logoMemo) return logoMemo[key];
+
+    let found = null;
+
+    if (key === "auto") {
+      if (await canLoad(OWN_ICON)) found = { url: OWN_ICON, own: true };
+    } else {
+      search:
+      for (const name of key.split("|")) {
+        for (const type of LOGO_TYPES) {
+          const url = LOGO_DIR + name + type;
+
+          if (await canLoad(url)) {
+            found = { url, own: false };
+            break search;
+          }
+        }
+      }
+    }
+
+    logoMemo[key] = found;
+    return found;
+  }
+
+  /* ---------- the choice (saved on this phone) ---------- */
+
+  function current() {
+    return store.get(KEY) || "auto";
+  }
+
+  function infoOf(m) {
+    return {
+      key: m.key,
+      short: m.short || m.label || m.key,
+      label: m.label || m.short || m.key,
+      glyph: m.glyph || "",
+      group: m.group || "other",
+      vendor: m.vendor || "",
+      points: m.points || 0,
+      requires: m.requires || "free",
+      desc: m.desc || "",
+      allowed: true
+    };
+  }
+
+  function saveChoice(m) {
+    if (!m || m.key === "auto") {
+      store.set(KEY, "auto");
+      store.del(INFO_KEY);
+      return;
+    }
+
+    store.set(KEY, m.key);
+    store.set(INFO_KEY, JSON.stringify(infoOf(m)));
+  }
+
+  function autoModel() {
+    return {
+      key: "auto",
+      short: tr(T.autoName),
+      glyph: "✧",
+      group: "auto",
+      desc: tr(T.autoDesc),
+      allowed: true,
+      points: 0
+    };
+  }
+
+  function currentInfo() {
+    const key = current();
+
+    if (key === "auto") {
+      return { ...autoModel(), short: tr(T.auto) };
+    }
+
+    const inFeatured = featured.find(m => m.key === key);
+    if (inFeatured) return infoOf(inFeatured);
+
+    try {
+      const saved = JSON.parse(store.get(INFO_KEY) || "null");
+      if (saved && saved.key === key) return saved;
+    } catch {}
+
+    const id = key.replace(/^or:/, "");
+
+    return {
+      key,
+      short: id.split("/").pop(),
+      label: id,
+      glyph: "",
+      group: "other",
+      vendor: id.split("/")[0],
+      points: 0,
+      requires: "free",
+      desc: "",
+      allowed: true
+    };
+  }
+
+  function resetToAuto() {
+    saveChoice(null);
+    renderChip();
+    if (isOpen()) renderSheet();
+  }
+
+  // The choice may no longer be allowed (signed out, plan ended, model removed)
+  async function verifySaved() {
+    const key = current();
+    if (key === "auto") return;
+
+    const inFeatured = featured.find(m => m.key === key);
+
+    if (inFeatured) {
+      if (!inFeatured.allowed) resetToAuto();
+      else saveChoice(inFeatured);
+      return;
+    }
+
+    // a key that is not from the long list either: an old choice
+    if (!key.startsWith("or:")) {
+      resetToAuto();
+      return;
+    }
+
+    try {
+      const data = await getJSON(
+        "/api/models/all?limit=5&q=" + encodeURIComponent(key.slice(3))
+      );
+
+      const found = (data.models || []).find(m => m.key === key);
+
+      if (!found || !found.allowed) resetToAuto();
+      else saveChoice(found);
+    } catch {
+      // offline, or an older Worker: keep the choice
+    }
+  }
+
+  /* ---------- loading the lists ---------- */
+
+  async function loadFeatured() {
+    try {
+      const data = await getJSON("/api/models");
+
+      featured = data.models || [];
+      meta = {
+        plan: data.plan,
+        messages: data.messages,
+        points: data.points,
+        total: Number(data.totalAll) || 0
+      };
+      loadError = false;
     } catch (error) {
       console.warn("Could not load the model list:", error);
+      loadError = featured.length === 0;
+      if (isOpen()) renderSheet();
+      return;
+    }
+
+    renderChip();
+    renderNote();
+    if (isOpen()) renderSheet();
+
+    verifySaved();
+  }
+
+  // Used when the Worker is older and has no long list
+  function localMatches() {
+    const q = query.toLowerCase();
+
+    return featured.filter(m =>
+      (!q || (m.label + " " + m.short + " " + (m.desc || "")).toLowerCase().includes(q)) &&
+      (tier === "all" || m.requires === tier)
+    );
+  }
+
+  async function loadList(reset) {
+    const id = ++requestId;
+
+    if (reset) {
+      list = [];
+      listTotal = 0;
+    }
+
+    listLoading = true;
+    renderBody(!reset);
+
+    try {
+      let path = "/api/models/all?limit=" + PAGE_SIZE + "&offset=" + list.length;
+      if (query) path += "&q=" + encodeURIComponent(query);
+      if (tier !== "all") path += "&tier=" + tier;
+
+      const data = await getJSON(path);
+      if (id !== requestId) return;
+
+      list = list.concat(data.models || []);
+      listTotal = Number(data.total) || list.length;
+    } catch (error) {
+      if (id !== requestId) return;
+
+      // an older Worker, or no internet: search the featured models here
+      // (when "Load more" fails, the list stays and the button can be tapped again)
+      if (reset || !list.length) {
+        list = localMatches();
+        listTotal = list.length;
+      }
+    } finally {
+      if (id === requestId) {
+        listLoading = false;
+        renderBody(!reset);
+      }
     }
   }
+
+  /* ---------- drawing ---------- */
+
+  function hueFor(m) {
+    if (GROUP_HUE[m.group] !== undefined) return GROUP_HUE[m.group];
+
+    const text = String(m.vendor || m.short || m.key || "?");
+    let hue = 0;
+
+    for (let i = 0; i < text.length; i++) {
+      hue = (hue * 31 + text.charCodeAt(i)) % 360;
+    }
+
+    return hue;
+  }
+
+  function showLogo(node, found) {
+    const image = document.createElement("img");
+    image.src = found.url;
+    image.alt = "";
+    image.decoding = "async";
+    image.draggable = false;
+
+    node.replaceChildren(image);
+    node.classList.add("has-logo");
+    node.classList.toggle("own-logo", !!found.own);
+  }
+
+  // A round picture: the maker's logo when there is a file, else a symbol or a letter
+  function fillAvatar(node, m) {
+    const token = String(++avatarCount);
+    node.dataset.logoToken = token;
+
+    node.style.setProperty("--h", String(hueFor(m)));
+    node.classList.remove("has-logo", "own-logo");
+    node.textContent =
+      m.glyph ||
+      (prettyVendor(m.vendor) || String(m.short || "?")).charAt(0).toUpperCase();
+
+    const key = logoKey(m);
+    if (!key) return;
+
+    if (key in logoMemo) {
+      if (logoMemo[key]) showLogo(node, logoMemo[key]);
+      return;
+    }
+
+    findLogo(m).then(found => {
+      if (found && node.dataset.logoToken === token) showLogo(node, found);
+    });
+  }
+
+  function avatar(m, small) {
+    const node = el("span", "mp-ava" + (small ? " sm" : ""));
+    fillAvatar(node, m);
+    return node;
+  }
+
+  function tagsOf(m) {
+    const tags = [];
+
+    if (!m.allowed) {
+      tags.push(["lock", "🔒 " + (m.requires === "pro" ? "Pro" : "Premium")]);
+    }
+
+    tags.push(m.points ? ["", pointsText(m.points)] : ["free", tr(T.free)]);
+
+    if (m.allowed && m.perDay) {
+      const left = Math.max(0, m.perDay - (m.usedToday || 0));
+      tags.push(left ? ["", left + " " + tr(T.left)] : ["warn", tr(T.used)]);
+    }
+
+    return tags;
+  }
+
+  function tagNodes(m) {
+    return tagsOf(m).map(([kind, text]) =>
+      el("span", "mp-tag" + (kind ? " " + kind : ""), text)
+    );
+  }
+
+  function stateClasses(node, m) {
+    if (m.key === current()) node.classList.add("is-selected");
+
+    if (m.key !== "auto") {
+      if (!m.allowed) node.classList.add("is-locked");
+      else if (isUsedUp(m)) node.classList.add("is-used");
+    }
+  }
+
+  function card(m) {
+    const node = el("button", "mp-card");
+    node.type = "button";
+    node.dataset.key = m.key;
+    stateClasses(node, m);
+
+    const tags = el("span", "mp-tags");
+    tags.append(...tagNodes(m));
+
+    node.append(
+      avatar(m),
+      el("span", "mp-name", m.short || m.label),
+      el("span", "mp-desc", tr(m.desc || "")),
+      tags,
+      el("span", "mp-check", "✓")
+    );
+
+    return node;
+  }
+
+  function autoCard() {
+    const m = autoModel();
+    const node = el("button", "mp-card mp-auto");
+    node.type = "button";
+    node.dataset.key = "auto";
+    stateClasses(node, m);
+
+    const text = el("span", "mp-auto-text");
+    text.append(el("span", "mp-name", m.short), el("span", "mp-desc", m.desc));
+
+    node.append(avatar(m), text, el("span", "mp-check", "✓"));
+    return node;
+  }
+
+  function row(m) {
+    const node = el("button", "mp-row");
+    node.type = "button";
+    node.dataset.key = m.key;
+    stateClasses(node, m);
+
+    const sub = [prettyVendor(m.vendor), m.desc ? tr(m.desc) : ""]
+      .filter(Boolean)
+      .join(" · ");
+
+    const text = el("span", "mp-meta");
+    text.append(el("span", "mp-name", m.short || m.label));
+    if (sub) text.append(el("span", "mp-sub", sub));
+
+    const end = el("span", "mp-end");
+    end.append(...tagNodes(m));
+
+    node.append(avatar(m, true), text, end, el("span", "mp-check", "✓"));
+    return node;
+  }
+
+  function section(title, sub, nodes) {
+    const box = el("section", "mp-sec");
+    box.append(el("h4", "mp-sec-title", title));
+    if (sub) box.append(el("p", "mp-sec-sub", sub));
+
+    const grid = el("div", "mp-grid");
+    grid.append(...nodes);
+    box.append(grid);
+
+    return box;
+  }
+
+  function message(text, action) {
+    const box = el(action ? "button" : "p", "mp-empty", text);
+    if (action) {
+      box.type = "button";
+      box.dataset.action = action;
+    }
+    return box;
+  }
+
+  function sectionsView() {
+    const frag = document.createDocumentFragment();
+
+    if (!featured.length) {
+      frag.append(loadError ? message(tr(T.failed), "retry") : message(tr(T.loading)));
+      return frag;
+    }
+
+    const top = [autoCard()];
+    const selected = currentInfo();
+
+    // a model chosen from the long list is shown here too
+    if (selected.key !== "auto" && !featured.some(m => m.key === selected.key)) {
+      top.push(card(selected));
+    }
+
+    frag.append(section(tr(T.recommended), "", top));
+
+    const paid = !!meta && (meta.plan === "premium" || meta.plan === "pro");
+
+    (paid ? ORDER_PAID : ORDER_FREE).forEach(group => {
+      const items = featured.filter(m => (m.group || "other") === group);
+      if (!items.length) return;
+
+      const info = GROUPS[group] || GROUPS.other;
+      frag.append(section(tr(info.title), info.sub ? tr(info.sub) : "", items.map(card)));
+    });
+
+    if (meta && meta.total > featured.length) {
+      const all = el("button", "mp-all");
+      all.type = "button";
+      all.dataset.action = "all";
+      all.append(
+        el("span", "mp-all-text", tr(T.seeAll) + " (" + meta.total + ")"),
+        el("span", "mp-all-arrow", "›")
+      );
+      frag.append(all);
+    }
+
+    return frag;
+  }
+
+  function listView() {
+    const frag = document.createDocumentFragment();
+
+    if (!list.length) {
+      frag.append(message(listLoading ? tr(T.loading) : tr(T.none)));
+      return frag;
+    }
+
+    list.forEach(m => frag.append(row(m)));
+
+    if (list.length < listTotal) {
+      const more = el("button", "mp-more", listLoading ? tr(T.loading) : tr(T.more));
+      more.type = "button";
+      more.dataset.action = "more";
+      more.disabled = listLoading;
+      frag.append(more);
+    }
+
+    return frag;
+  }
+
+  function renderBody(keepScroll) {
+    if (!bodyEl) return;
+
+    const top = keepScroll ? bodyEl.scrollTop : 0;
+    bodyEl.replaceChildren(inListMode() ? listView() : sectionsView());
+    bodyEl.scrollTop = top;
+  }
+
+  function planText() {
+    if (!meta) return "";
+
+    const names = {
+      anonymous: tr(T.notSigned),
+      free: "Free",
+      premium: "Premium",
+      pro: "Pro"
+    };
+
+    const parts = [names[meta.plan] || meta.plan];
+
+    if (meta.messages) {
+      parts.push(tr(T.messages) + " " + meta.messages.used + "/" + meta.messages.limit);
+    }
+
+    if (meta.points) {
+      parts.push(tr(T.points) + " " + meta.points.used + "/" + meta.points.limit);
+    }
+
+    if (meta.plan === "anonymous") parts.push(tr(T.signIn));
+
+    return parts.join(" · ");
+  }
+
+  function renderNote() {
+    if (note) note.textContent = planText();
+  }
+
+  function renderChip() {
+    if (!chip) return;
+
+    const info = currentInfo();
+    fillAvatar(chipAva, info);
+    chipName.textContent = info.short;
+    chip.title = info.label || info.short;
+  }
+
+  function renderTiers() {
+    if (!tiersEl) return;
+
+    const options = [
+      ["all", tr(T.all)],
+      ["free", tr(T.free)],
+      ["premium", "Premium"],
+      ["pro", "Pro"]
+    ];
+
+    tiersEl.replaceChildren(...options.map(([value, text]) => {
+      const button = el("button", "mp-tier", text);
+      button.type = "button";
+      button.dataset.action = "tier";
+      button.dataset.tier = value;
+      button.setAttribute("aria-pressed", String(tier === value));
+      return button;
+    }));
+  }
+
+  function renderSheet() {
+    if (!sheet) return;
+
+    const listMode = inListMode();
+
+    titleEl.textContent = tr(listMode ? T.allModels : T.choose);
+    backBtn.hidden = !listMode;
+    backBtn.setAttribute("aria-label", tr(T.back));
+    clearBtn.hidden = !searchInput.value;
+    clearBtn.setAttribute("aria-label", tr(T.clear));
+    searchInput.placeholder = tr(T.search);
+    tiersEl.hidden = !listMode;
+    planEl.textContent = planText();
+
+    renderTiers();
+    renderBody(true);
+  }
+
+  /* ---------- the sheet ---------- */
+
+  function toast(text, withUpgrade) {
+    toastEl.replaceChildren(el("span", "mp-toast-text", text));
+
+    if (withUpgrade) {
+      const button = el("button", "mp-toast-btn", tr(T.upgrade));
+      button.type = "button";
+      button.dataset.action = "upgrade";
+      toastEl.append(button);
+    }
+
+    toastEl.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { toastEl.hidden = true; }, 4500);
+  }
+
+  function pick(m) {
+    if (m.key !== "auto") {
+      if (!m.allowed) {
+        toast(tr(m.requires === "pro" ? T.needPro : T.needPremium), true);
+        return;
+      }
+
+      if (isUsedUp(m)) {
+        toast(tr(T.usedMsg), false);
+        return;
+      }
+    }
+
+    saveChoice(m);
+    renderChip();
+    closeSheet();
+  }
+
+  function findModel(key) {
+    if (key === "auto") return autoModel();
+
+    return (
+      featured.find(m => m.key === key) ||
+      list.find(m => m.key === key) ||
+      (current() === key ? currentInfo() : null)
+    );
+  }
+
+  function applySearch() {
+    query = searchInput.value.trim();
+    if (inListMode()) loadList(true);
+    renderSheet();
+  }
+
+  function leaveList() {
+    browseAll = false;
+    query = "";
+    tier = "all";
+    requestId++;
+    listLoading = false;
+    searchInput.value = "";
+    renderSheet();
+  }
+
+  function onSheetClick(event) {
+    const target = event.target;
+
+    const keyed = target.closest("[data-key]");
+    if (keyed && bodyEl.contains(keyed)) {
+      const model = findModel(keyed.dataset.key);
+      if (model) pick(model);
+      return;
+    }
+
+    const control = target.closest("[data-action]");
+    if (!control) return;
+
+    switch (control.dataset.action) {
+      case "all":
+        browseAll = true;
+        tier = "all";
+        loadList(true);
+        renderSheet();
+        bodyEl.scrollTop = 0;
+        break;
+
+      case "more":
+        loadList(false);
+        break;
+
+      case "retry":
+        loadFeatured();
+        break;
+
+      case "tier":
+        tier = control.dataset.tier || "all";
+        loadList(true);
+        renderSheet();
+        bodyEl.scrollTop = 0;
+        break;
+
+      case "back":
+        leaveList();
+        break;
+
+      case "clear":
+        searchInput.value = "";
+        applySearch();
+        searchInput.focus();
+        break;
+
+      case "close":
+        closeSheet();
+        break;
+
+      case "upgrade":
+        closeSheet();
+        window.TinVinPremium?.open?.();
+        break;
+    }
+  }
+
+  function iconButton(action, label, text) {
+    const button = el("button", "mp-iconbtn", text);
+    button.type = "button";
+    button.dataset.action = action;
+    button.setAttribute("aria-label", label);
+    return button;
+  }
+
+  function buildSheet() {
+    if (overlay) return;
+
+    overlay = el("div", "mp-overlay");
+    overlay.hidden = true;
+
+    sheet = el("div", "mp-sheet");
+    sheet.setAttribute("role", "dialog");
+    sheet.setAttribute("aria-modal", "true");
+    sheet.setAttribute("aria-label", T.choose);
+
+    // top row: back, title, close
+    const head = el("div", "mp-head");
+    backBtn = iconButton("back", T.back, "‹");
+    backBtn.hidden = true;
+    titleEl = el("h3", "mp-title", T.choose);
+    head.append(backBtn, titleEl, iconButton("close", T.close, "✕"));
+
+    // search
+    const search = el("div", "mp-search");
+    searchInput = el("input");
+    searchInput.type = "search";
+    searchInput.className = "mp-input";
+    searchInput.setAttribute("autocomplete", "off");
+    searchInput.setAttribute("autocapitalize", "off");
+    searchInput.setAttribute("spellcheck", "false");
+    searchInput.setAttribute("enterkeyhint", "search");
+    searchInput.placeholder = T.search;
+
+    clearBtn = iconButton("clear", T.clear, "✕");
+    clearBtn.className = "mp-clear";
+    clearBtn.hidden = true;
+
+    search.append(el("span", "mp-search-ico", "⌕"), searchInput, clearBtn);
+
+    searchInput.addEventListener("input", () => {
+      clearBtn.hidden = !searchInput.value;
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(applySearch, 280);
+    });
+
+    searchInput.addEventListener("keydown", event => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        clearTimeout(searchTimer);
+        applySearch();
+        searchInput.blur();
+      }
+    });
+
+    planEl = el("p", "mp-plan");
+    tiersEl = el("div", "mp-tiers");
+    tiersEl.hidden = true;
+    bodyEl = el("div", "mp-body");
+
+    toastEl = el("div", "mp-toast");
+    toastEl.hidden = true;
+    toastEl.setAttribute("role", "status");
+
+    // the message line sits above the list, so it never covers a button
+    sheet.append(head, search, planEl, tiersEl, toastEl, bodyEl);
+    overlay.append(sheet);
+    document.body.append(overlay);
+
+    sheet.addEventListener("click", onSheetClick);
+
+    // a tap on the dark area outside the sheet closes it
+    overlay.addEventListener("click", event => {
+      if (event.target === overlay) closeSheet();
+    });
+
+    document.addEventListener("keydown", event => {
+      if (event.key === "Escape" && isOpen()) closeSheet();
+    });
+  }
+
+  function openSheet() {
+    buildSheet();
+
+    browseAll = false;
+    query = "";
+    tier = "all";
+    requestId++;
+    listLoading = false;
+    list = [];
+    searchInput.value = "";
+
+    overlay.hidden = false;
+    document.body.classList.add("mp-open");
+
+    renderSheet();
+
+    // fresh numbers, then the translated texts
+    loadFeatured()
+      .then(() => localize(sheetTexts(featured.map(m => m.desc))))
+      .then(() => {
+        renderChip();
+        renderNote();
+        if (isOpen()) renderSheet();
+      });
+
+    // on a computer the cursor goes into the search box (not on a phone: the keyboard would pop up)
+    if (window.matchMedia && window.matchMedia("(pointer: fine)").matches) {
+      searchInput.focus();
+    }
+  }
+
+  function closeSheet() {
+    if (!overlay) return;
+
+    overlay.hidden = true;
+    document.body.classList.remove("mp-open");
+    clearTimeout(toastTimer);
+    clearTimeout(searchTimer);
+    if (toastEl) toastEl.hidden = true;
+  }
+
+  /* ---------- the chat screen ---------- */
+
+  window.TinVinChatModel = {
+    current,
+    refresh: loadFeatured,
+    open: openSheet,
+    reset: resetToAuto
+  };
 
   // Back to Home (the chat closes, the Home screen opens)
   function goHome() {
     const home = document.getElementById("homePanel");
     const chat = document.getElementById("chatPage");
+
+    closeSheet();
 
     if (home) home.hidden = false;
     if (chat) chat.hidden = true;
@@ -83,8 +1073,12 @@
 
   function sync(chatPage) {
     const open = !chatPage.hidden;
+
     chatPage.classList.toggle("cm-fullscreen", open);
     document.body.classList.toggle("cm-on", open);
+
+    if (open) loadFeatured();
+    else closeSheet();
   }
 
   function build(chatPage) {
@@ -93,35 +1087,36 @@
 
     if (!layout || !history || layout.querySelector(".cm-bar")) return;
 
-    const bar = document.createElement("div");
-    bar.className = "cm-bar";
+    const bar = el("div", "cm-bar");
 
-    select = document.createElement("select");
-    select.className = "cm-select";
-    select.setAttribute("aria-label", "Choose AI model");
-    select.addEventListener("focus", loadModels);
-    select.addEventListener("change", () => {
-      localStorage.setItem(KEY, select.value);
-    });
+    chip = el("button", "cm-chip");
+    chip.type = "button";
+    chip.setAttribute("aria-haspopup", "dialog");
+    chip.setAttribute("aria-label", T.chooseAria);
+    chipAva = el("span", "mp-ava sm");
+    chipName = el("span", "cm-chip-name");
+    chip.append(chipAva, chipName, el("span", "cm-chip-caret", "▾"));
+    chip.addEventListener("click", openSheet);
 
-    const close = document.createElement("button");
+    const close = el("button", "cm-close", "✕");
     close.type = "button";
-    close.className = "cm-close";
-    close.textContent = "✕";
     close.title = "Home";
     close.setAttribute("aria-label", "Back to Home");
     close.addEventListener("click", goHome);
 
-    bar.append(select, close);
+    // "New Chat" sits in the same bar (it used to float over the top right corner)
+    const newChat = document.getElementById("newChatBtn");
 
-    note = document.createElement("p");
-    note.className = "cm-note";
+    if (newChat) bar.append(chip, newChat, close);
+    else bar.append(chip, close);
+
+    note = el("p", "cm-note");
 
     layout.insertBefore(bar, history);
     layout.insertBefore(note, history);
 
-    fillSelect();
-    loadModels();
+    renderChip();
+    renderNote();
   }
 
   function initialize() {
@@ -134,6 +1129,12 @@
     // Full screen whenever the chat is shown
     new MutationObserver(() => sync(chatPage))
       .observe(chatPage, { attributes: true, attributeFilter: ["hidden"] });
+
+    // the word "Auto" in the interface language
+    localize([T.auto]).then(() => {
+      renderChip();
+      renderNote();
+    });
   }
 
   if (document.readyState === "loading") {
