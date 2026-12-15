@@ -2,11 +2,12 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import {
   getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect,
-  getRedirectResult, signOut, onAuthStateChanged
+  getRedirectResult, signOut, onAuthStateChanged,
+  deleteUser, reauthenticateWithPopup
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {
-  getFirestore, doc, setDoc, collection, getDocs,
-  query, orderBy, limit, serverTimestamp
+  getFirestore, doc, setDoc, deleteDoc, collection, getDocs,
+  query, orderBy, limit, serverTimestamp, writeBatch, onSnapshot
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 const firebaseConfig = {
@@ -28,6 +29,8 @@ window.TinVinTools = window.TinVinTools || {};
 
 let currentUser = null;
 let currentChatId = null;
+const accountListeners = new Set();   // Settings page listens here
+let stopSessionWatch = null;
 
 const $ = id => document.getElementById(id);
 
@@ -145,6 +148,8 @@ onAuthStateChanged(auth, async user => {
   currentUser = user;
   currentChatId = null;
   renderAuthBox(user);
+  notifyAccount(user);
+  watchSessions(user);
 
   if (user) {
     // Keep a small profile document for each user
@@ -241,5 +246,182 @@ function openChat(id, turns) {
   window.TinVinCore?.openTool?.("chat");
   $("closeMenu")?.click();
 }
+
+/* ---------- Account tools (used by the Settings page) ----------
+   window.TinVinAccount gives settings.js: who is signed in, Log out,
+   Log out of all devices, Delete all chats and Delete account. */
+
+function accountInfo(user) {
+  if (!user) return null;
+
+  return {
+    uid: user.uid,
+    name: user.displayName || "",
+    email: user.email || ""
+  };
+}
+
+function notifyAccount(user) {
+  const info = accountInfo(user);
+
+  accountListeners.forEach(callback => {
+    try {
+      callback(info);
+    } catch (error) {
+      console.error("Account listener failed:", error);
+    }
+  });
+}
+
+// "Log out of all devices": the device that asks writes a time stamp into the
+// user's profile. Every other signed-in device watches it and logs itself out
+// when its sign-in is older than the time stamp.
+function watchSessions(user) {
+  if (stopSessionWatch) {
+    stopSessionWatch();
+    stopSessionWatch = null;
+  }
+
+  if (!user) return;
+
+  const startedAt = Date.parse(user.metadata?.lastSignInTime || "") || Date.now();
+
+  try {
+    stopSessionWatch = onSnapshot(
+      doc(db, "users", user.uid),
+      snap => {
+        const stamp = snap.data()?.signedOutAllAt;
+        const at = stamp && typeof stamp.toMillis === "function" ? stamp.toMillis() : 0;
+
+        if (at && at > startedAt && auth.currentUser && auth.currentUser.uid === user.uid) {
+          setStatus("You were logged out because you chose Log out of all devices.");
+          signOut(auth).catch(() => {});
+        }
+      },
+      error => console.warn("Session watch stopped:", error && error.code)
+    );
+  } catch (error) {
+    console.warn("Session watch failed:", error);
+  }
+}
+
+async function deleteAllChatDocs(uid) {
+  const chats = collection(db, "users", uid, "chats");
+  let total = 0;
+
+  for (;;) {
+    const snap = await getDocs(query(chats, limit(300)));
+    if (snap.empty) break;
+
+    const batch = writeBatch(db);
+    snap.forEach(item => batch.delete(item.ref));
+    await batch.commit();
+
+    total += snap.size;
+    if (snap.size < 300) break;
+  }
+
+  return total;
+}
+
+function resetChatScreen() {
+  currentChatId = null;
+
+  try {
+    window.TinVinTools.chat?.newChat?.();
+  } catch (error) {
+    console.error("Could not clear the chat screen:", error);
+  }
+
+  const list = $("historyList");
+  if (list && !list.hidden) loadHistory();
+}
+
+const account = {
+  get user() {
+    return accountInfo(auth.currentUser);
+  },
+
+  // callback(user | null) now, and again every time the sign-in changes
+  onChange(callback) {
+    accountListeners.add(callback);
+
+    authReady.then(() => {
+      if (accountListeners.has(callback)) callback(accountInfo(auth.currentUser));
+    });
+
+    return () => accountListeners.delete(callback);
+  },
+
+  signIn,
+
+  async signOut() {
+    await signOut(auth);
+    resetChatScreen();
+  },
+
+  // true = every device will be logged out; false = only this device
+  async signOutEverywhere() {
+    const user = auth.currentUser;
+    if (!user) return false;
+
+    let everywhere = true;
+
+    try {
+      await setDoc(
+        doc(db, "users", user.uid),
+        { signedOutAllAt: serverTimestamp() },
+        { merge: true }
+      );
+    } catch (error) {
+      console.error("Log out of all devices failed:", error);
+      everywhere = false;
+    }
+
+    await signOut(auth);
+    resetChatScreen();
+    return everywhere;
+  },
+
+  // returns how many chats were deleted
+  async deleteAllChats() {
+    const user = auth.currentUser;
+    if (!user) throw Object.assign(new Error("Not signed in"), { code: "auth/no-user" });
+
+    const count = await deleteAllChatDocs(user.uid);
+    resetChatScreen();
+    return count;
+  },
+
+  async deleteAccount() {
+    const user = auth.currentUser;
+    if (!user) throw Object.assign(new Error("Not signed in"), { code: "auth/no-user" });
+
+    // Firebase only deletes an account after a recent sign-in (a few minutes).
+    // Ask for it first, inside the tap, before anything is deleted.
+    const last = Date.parse(user.metadata?.lastSignInTime || "") || 0;
+
+    if (Date.now() - last > 4 * 60 * 1000) {
+      await reauthenticateWithPopup(user, provider);
+    }
+
+    const uid = user.uid;
+
+    await deleteAllChatDocs(uid);
+
+    try {
+      await deleteDoc(doc(db, "users", uid));
+    } catch (error) {
+      console.error("Profile delete failed:", error);
+    }
+
+    await deleteUser(auth.currentUser);
+    resetChatScreen();
+    return true;
+  }
+};
+
+window.TinVinAccount = account;
+document.dispatchEvent(new CustomEvent("tinvin-account-ready"));
 
 buildSidebarUI();
