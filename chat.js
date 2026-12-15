@@ -28,6 +28,27 @@
   const IMAGE_PLAN_MESSAGE =
     "Images are available in the Premium and Pro plans. Sign in or upgrade to use them.";
 
+  // Shown when the chosen model needs a higher plan
+  const MODEL_PLAN_MESSAGE =
+    "This model is only for a higher plan. Choose another model, or upgrade.";
+
+  // Shown when the daily limit of the chosen model is used up
+  const MODEL_LIMIT_MESSAGE =
+    "You used all your messages for this model today. Choose another model, or try again tomorrow.";
+
+  // Shown when the chosen model is no longer available
+  const MODEL_GONE_MESSAGE =
+    "This model is not available now. Your chat model was set back to Auto. Please send your message again.";
+
+  // Translates a message into the interface language (English if that fails)
+  async function say(text) {
+    try {
+      return (await window.TinVinI18n?.t?.(text)) ?? text;
+    } catch {
+      return text;
+    }
+  }
+
   function setStatus(message) {
     const status = $("chatStatus");
     if (status) status.textContent = message || "";
@@ -612,13 +633,29 @@
         setStatus("");
         window.TinVinPremium?.open?.();
       } else if (error.message === "model_requires_upgrade") {
-        turn.assistant =
-          "This model is only for a higher plan. Choose another model, or upgrade.";
+        turn.assistant = await say(MODEL_PLAN_MESSAGE);
         turn.assistantImage = "";
 
         renderHistory();
         setStatus("");
         window.TinVinPremium?.open?.();
+      } else if (error.message === "model_limit_reached") {
+        // This one model is used up for today: open the model list
+        turn.assistant = await say(MODEL_LIMIT_MESSAGE);
+        turn.assistantImage = "";
+
+        renderHistory();
+        setStatus("");
+        window.TinVinChatModel?.open?.();
+      } else if (error.message === "unknown_model") {
+        // The model was removed: go back to Auto
+        window.TinVinChatModel?.reset?.();
+
+        turn.assistant = await say(MODEL_GONE_MESSAGE);
+        turn.assistantImage = "";
+
+        renderHistory();
+        setStatus("");
       } else if (error.message === "images_for_paid_plans") {
         const imageText = await (
           window.TinVinI18n?.t?.(IMAGE_PLAN_MESSAGE) ?? IMAGE_PLAN_MESSAGE
@@ -645,6 +682,9 @@
       if (input) input.focus();
 
       notifyChanged();
+
+      // update the numbers (messages, points, messages left for each model)
+      window.TinVinChatModel?.refresh?.();
     }
   }
 
