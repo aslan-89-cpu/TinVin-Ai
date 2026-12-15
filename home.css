@@ -2774,3 +2774,263 @@ html.kb-open #chatPage.cm-fullscreen {
     overflow: visible !important;
   }
 }
+
+/* ===== Settings page: Device settings title, About links, account actions, version ===== */
+#settingsPage .settings-block-title {
+  margin: 26px 0 12px;
+  color: #eaf1ff;
+  font-size: 1.2rem;
+  font-weight: 800;
+  line-height: 1.3;
+}
+
+#settingsPage .settings-note {
+  margin: 12px 4px 0;
+  color: #9fb0d0;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+#settingsPage .settings-links {
+  display: grid;
+  margin-top: 22px;
+  padding: 2px 22px;
+  border: 1px solid rgba(190, 210, 255, .16);
+  border-radius: 18px;
+  background: rgba(255, 255, 255, .043);
+}
+
+#settingsPage .settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 56px;
+  border-bottom: 1px solid rgba(190, 210, 255, .12);
+  color: var(--tv-a, #7aa8ff);
+  font-size: 17px;
+  text-decoration: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+#settingsPage .settings-row:last-child {
+  border-bottom: 0;
+}
+
+#settingsPage .settings-row::after {
+  content: "\203A";
+  font-size: 24px;
+  line-height: 1;
+  opacity: .55;
+}
+
+html[dir="rtl"] #settingsPage .settings-row::after {
+  content: "\2039";
+}
+
+#settingsPage .settings-row:active {
+  opacity: .65;
+}
+
+#settingsPage .settings-account {
+  display: grid;
+  gap: 2px;
+  margin-top: 26px;
+  text-align: center;
+}
+
+#settingsPage .settings-account[hidden],
+#settingsPage .settings-account [hidden] {
+  display: none !important;
+}
+
+#settingsPage .account-who {
+  margin: 0 0 6px;
+  color: #9fb0d0;
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+#settingsPage .account-name {
+  color: #dbe7ff;
+  font-weight: 700;
+}
+
+#settingsPage .account-name::before {
+  content: attr(data-text);
+}
+
+#settingsPage .danger-link {
+  display: block;
+  width: 100%;
+  min-height: 52px;
+  padding: 12px 8px;
+  border: 0;
+  background: none;
+  color: #ff5f7c;
+  font-size: 18px;
+  font-weight: 700;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+#settingsPage .danger-link:active {
+  opacity: .6;
+}
+
+#settingsPage .danger-link:disabled,
+#settingsPage .primary-link:disabled {
+  opacity: .4;
+  cursor: default;
+}
+
+#settingsPage .primary-link {
+  width: 100%;
+  min-height: 50px;
+  margin-top: 12px;
+  border: 1px solid rgba(190, 210, 255, .22);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, .08);
+  color: #eef3ff;
+  font-size: 17px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+#settingsPage .account-status {
+  min-height: 22px;
+  margin: 8px 4px 0;
+  color: var(--tv-a, #7aa8ff);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+#settingsPage .account-status.error {
+  color: #ff9aaa;
+}
+
+#settingsPage .settings-version {
+  margin: 22px 0 4px;
+  color: #8493b3;
+  font-size: 14px;
+  text-align: center;
+}
+
+/* ----- confirm window (log out everywhere / delete chats / delete account) ----- */
+.confirm-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 520;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(2, 6, 16, .64);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+
+.confirm-layer[hidden],
+.confirm-block[hidden],
+.legal-layer[hidden] {
+  display: none !important;
+}
+
+.confirm-card {
+  width: min(380px, 100%);
+  padding: 22px 20px 18px;
+  border: 1px solid rgba(190, 210, 255, .22);
+  border-radius: 22px;
+  background: rgb(var(--tv-panel));
+  box-shadow: 0 24px 80px rgba(0, 0, 0, .55);
+  color: #eaf1ff;
+}
+
+.confirm-card h3 {
+  margin: 0 0 8px;
+  font-size: 20px;
+  line-height: 1.3;
+}
+
+.confirm-card p {
+  margin: 0 0 18px;
+  color: #b9c6e2;
+  font-size: 15px;
+  line-height: 1.55;
+}
+
+.confirm-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.confirm-actions button {
+  min-height: 46px;
+  padding: 0 10px;
+  border: 1px solid rgba(190, 210, 255, .22);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, .07);
+  color: #eaf1ff;
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.confirm-actions .danger {
+  border-color: #d9304f;
+  background: #d9304f;
+  color: #fff;
+}
+
+/* ----- Privacy / Terms / Acceptable use shown inside the app ----- */
+.legal-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 510;
+  display: flex;
+  flex-direction: column;
+  background: #0b1224;
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.legal-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 58px;
+  padding: 8px 14px;
+  border-bottom: 1px solid rgba(190, 210, 255, .14);
+  background: #0b1224;
+}
+
+.legal-bar .back-btn {
+  position: relative;
+  z-index: 1;
+  flex: 0 0 auto;
+}
+
+.legal-title {
+  position: absolute;
+  inset: 0 90px;
+  display: grid;
+  place-items: center;
+  color: #eaf1ff;
+  font-size: 17px;
+  font-weight: 700;
+  text-align: center;
+  pointer-events: none;
+}
+
+.legal-frame {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  border: 0;
+  background: #0b1224;
+}
+
+body.legal-open,
+body.legal-open:has(#homePanel:not([hidden])) {
+  overflow: hidden !important;
+}
