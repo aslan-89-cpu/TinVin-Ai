@@ -11,7 +11,11 @@
   const APP_BUILD = "2026-12-16";
 
   // Where "Contact us" goes (an email address or a link)
-  const CONTACT = "__CONTACT_URL__";
+  const CONTACT = "support@tin-vin.com";
+
+  // Change this number when privacy.html / terms.html / acceptable-use.html change,
+  // so phones do not show an older saved copy
+  const LEGAL_VERSION = "2";
 
   const $ = id => document.getElementById(id);
 
@@ -95,7 +99,13 @@
       return;
     }
 
-    link.href = /^[^\s@:/]+@[^\s@:/]+\.[^\s@:/]+$/.test(value) ? "mailto:" + value : value;
+    if (/^[^\s@:/]+@[^\s@:/]+\.[^\s@:/]+$/.test(value)) {
+      // an email opens the mail app in the same tab (no empty new tab behind it)
+      link.href = "mailto:" + value;
+      link.removeAttribute("target");
+    } else {
+      link.href = value;
+    }
   }
 
   /* ---------- Privacy / Terms / Acceptable use, inside the app ---------- */
@@ -107,7 +117,7 @@
 
     $("legalTitle").textContent = title;
     frame.title = title;
-    frame.src = href + (href.includes("?") ? "&" : "?") + "embed=1";
+    frame.src = href + (href.includes("?") ? "&" : "?") + "embed=1&v=" + LEGAL_VERSION;
 
     layer.hidden = false;
     document.body.classList.add("legal-open");
