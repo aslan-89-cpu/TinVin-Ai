@@ -243,11 +243,17 @@
     }
 
     if (!response.ok || result.ok === false) {
-      throw new Error(
+      const failure = new Error(
         result.error ||
         result.message ||
         ("Request failed (" + response.status + ")")
       );
+
+      // the whole answer of the server, for example when the points come back
+      failure.data = result;
+      failure.status = response.status;
+
+      throw failure;
     }
 
     return result;
