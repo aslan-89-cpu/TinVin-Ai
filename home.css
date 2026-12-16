@@ -3034,3 +3034,35 @@ body.legal-open,
 body.legal-open:has(#homePanel:not([hidden])) {
   overflow: hidden !important;
 }
+
+/* ---- TinVin emblem as the brand icon (replaces the old glyph) ---- */
+.brand-icon {
+  position: relative;
+  overflow: hidden;
+  width: 32px !important;
+  height: 32px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 11px !important;
+  background: #000 !important;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .35), 0 6px 18px rgba(0, 0, 0, .45) !important;
+}
+
+.brand-icon img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.brand-icon::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14);
+  pointer-events: none;
+}

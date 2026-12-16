@@ -306,7 +306,9 @@
   const LOGO_DIR = "vendor-logos/";
   const LOGO_PREFIX = "logo-";       // or next to index.html:  logo-claude.png
   const LOGO_TYPES = [".svg", ".png"];
-  const OWN_ICON = "icon-192.png";   // the TinVin icon, shown for "Auto"
+  const OWN_DPR = window.devicePixelRatio || 1;
+  // the TinVin icon, shown for "Auto": the PNG whose size matches this screen, so it is never blurry
+  const OWN_ICON = OWN_DPR >= 2.5 ? "icon-128.png?v=2" : OWN_DPR >= 1.5 ? "icon-96.png?v=2" : "icon-48.png?v=2";
 
   // maker name from the Worker -> the name of the logo file (without .svg / .png)
   const LOGO_FILE = {
