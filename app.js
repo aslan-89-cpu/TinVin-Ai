@@ -384,7 +384,7 @@
       if (parent.closest("script,style,.brand")) continue;
 
       if (parent.closest(
-        "#translatorSourceLang,#translatorTargetLang,#interfaceLang,#themeSelect"
+        "#translatorSourceLang,#translatorTargetLang,#chatVoiceLang,#interfaceLang,#themeSelect"
       )) continue;
 
       const original = originalText.get(node) ?? node.nodeValue;
