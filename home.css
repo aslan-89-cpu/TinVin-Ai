@@ -3234,3 +3234,92 @@ html[dir="rtl"] .voice-select {
   padding: 0 32px 0 28px;
   background-position: left 9px center;
 }
+
+/* ===== Right-to-left languages: the plan line follows the page direction =====
+   (a line like "Pro · messages 0/150 · points 0/65" starts with the Latin plan name,
+   which made the whole line run left to right and mixed up the order) */
+html[dir="rtl"] .cm-note,
+html[dir="rtl"] .mp-plan {
+  unicode-bidi: normal;
+  direction: rtl;
+  text-align: start;
+}
+
+
+/* ===== AI Chat: the plan line and a warning line follow how full the limit is =====
+   (from 80% "Almost at your limit", from 90% stronger colour, at 100% "Limit reached") */
+.cm-note.lvl1, .mp-plan.lvl1 { color: #fbbf24; }
+.cm-note.lvl2, .mp-plan.lvl2 { color: #fb923c; }
+.cm-note.lvl3, .mp-plan.lvl3 { color: #f87171; }
+
+.cm-warn {
+  margin: 0 0 6px;
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.4;
+  color: #fbbf24;
+  unicode-bidi: plaintext;
+}
+.cm-warn[hidden] { display: none; }
+.cm-warn.lvl2 { color: #fb923c; }
+.cm-warn.lvl3 { color: #f87171; }
+
+html[dir="rtl"] .cm-warn {
+  unicode-bidi: normal;
+  direction: rtl;
+  text-align: start;
+}
+
+
+/* ===== Phones and the installed app (Add to Home Screen) =====
+   Found on an iPhone: the Home page was taller than the screen (the panel height did not
+   count the status bar), so it scrolled by itself and dragged the top bar half under the
+   status bar; and the top bar did not stay in place because the page shell was cut with
+   "overflow: hidden", which switches "sticky" off.
+   - --tb-h is the height of the top bar (status bar room + the bar)
+   - the page itself never bounces up and down
+   - the top bar stays at the top, is plain (no blur) and sits a little lower in the installed app
+   - the Home panel is exactly as high as the room under the top bar */
+:root { --tb-h: calc(64px + env(safe-area-inset-top, 0px)); }
+html.pwa { --tb-h: calc(74px + env(safe-area-inset-top, 0px)); }
+
+html,
+body { overscroll-behavior-y: none; }
+
+.app-shell { overflow: clip; }
+
+.topbar {
+  background: rgb(var(--tv-panel));
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+.topbar .brand,
+.topbar .menu-toggle {
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+html.pwa .topbar {
+  padding-top: calc(env(safe-area-inset-top, 0px) + 10px) !important;
+  min-height: var(--tb-h) !important;
+}
+
+@media (hover: none) and (pointer: coarse), (max-width: 760px) {
+  /* Home fits the screen exactly: top bar + 12px above the panel + the panel + 18px below it.
+     The three cards share what is left (at most 180px each, at least 104px);
+     262px is everything on Home that is not a card (title, prompt bar, gaps, padding). */
+  #workspacePage { min-height: calc(100dvh - var(--tb-h)); }
+  #homePanel { min-height: calc(100dvh - var(--tb-h) - 32px) !important; }
+
+  #homePanel .hx-card {
+    height: clamp(104px, calc((100dvh - var(--tb-h) - 262px) / 3), 180px) !important;
+    min-height: 0 !important;
+  }
+}
+
+@media (max-width: 760px) {
+  /* the drawer and its dark layer start under the top bar (the bar is taller on an iPhone) */
+  .sidebar,
+  .drawer-overlay { top: calc(var(--tb-h) + 1px); }
+}
