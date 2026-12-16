@@ -53,6 +53,8 @@
     tooDearMsg: "You do not have enough points for this model right now. They come back at {time}.",
     notSigned: "Not signed in",
     signIn: "sign in for more",
+    near: "Almost at your limit",
+    full: "Limit reached",
     back: "Back",
     close: "Close",
     clear: "Clear",
@@ -96,6 +98,7 @@
   let chipAva = null;
   let chipName = null;
   let note = null;
+  let warnEl = null;       // "Almost at your limit" (shown from 80%)
 
   let overlay = null;
   let sheet = null;
@@ -159,8 +162,14 @@
     const todo = [...new Set((texts || []).filter(Boolean))].filter(text => !words[text]);
     if (!todo.length) return;
 
+    const mine = words;   // the words of this language (a language change gives a new object)
+
     try {
       const out = await window.TinVinI18n.translateMany(todo);
+
+      // the language was changed while the answer was on its way: these words are not needed now
+      if (mine !== words) return;
+
       todo.forEach((text, index) => {
         if (out && out[index]) words[text] = out[index];
       });
@@ -904,8 +913,67 @@
     return parts.join(" · ");
   }
 
+  // How full the limits are: the biggest share of the messages or of the points that is used.
+  // level 0 = fine, 1 = 80% or more, 2 = 90% or more, 3 = used up
+  function usageInfo() {
+    const info = { level: 0, percent: 0, what: "" };
+    if (!meta) return info;
+
+    let worst = 0;
+
+    const take = (used, limit, name) => {
+      const max = Number(limit);
+      const share = max > 0 ? Number(used) / max : 0;
+
+      if (share > worst) {
+        worst = share;
+        info.what = name;
+      }
+    };
+
+    if (meta.messages) take(meta.messages.used, meta.messages.limit, T.messages);
+
+    const points = pointsNow();
+    if (points) take(points.used, points.limit, T.points);
+
+    info.percent = Math.min(100, Math.floor(worst * 100 + 1e-9));
+    info.level = worst >= 1 - 1e-9 ? 3 : worst >= 0.9 - 1e-9 ? 2 : worst >= 0.8 - 1e-9 ? 1 : 0;
+
+    return info;
+  }
+
+  // The colour of a line follows how full the limit is (the classes are lvl0 ... lvl3)
+  function paintLevel(node, level) {
+    for (let i = 0; i <= 3; i++) node.classList.toggle("lvl" + i, i === level);
+  }
+
   function renderNote() {
-    if (note) note.textContent = planText();
+    if (note) {
+      note.textContent = planText();
+      paintLevel(note, usageInfo().level);
+    }
+
+    renderWarn();
+  }
+
+  // "⚠ Almost at your limit · messages 87%"  (from 80%),  "⚠ Limit reached · messages 100%"
+  function renderWarn() {
+    if (!warnEl) return;
+
+    const info = usageInfo();
+
+    if (!info.level) {
+      warnEl.hidden = true;
+      warnEl.textContent = "";
+      paintLevel(warnEl, 0);
+      return;
+    }
+
+    warnEl.textContent =
+      "\u26A0 " + tr(info.level === 3 ? T.full : T.near) +
+      " \u00B7 " + tr(info.what) + " " + info.percent + "%";
+    paintLevel(warnEl, info.level);
+    warnEl.hidden = false;
   }
 
   function renderChip() {
@@ -950,6 +1018,7 @@
     searchInput.placeholder = tr(T.search);
     tiersEl.hidden = !listMode;
     planEl.textContent = planText();
+    paintLevel(planEl, usageInfo().level);
 
     renderTiers();
     renderBody(true);
@@ -1266,8 +1335,13 @@
 
     note = el("p", "cm-note");
 
+    warnEl = el("p", "cm-warn");
+    warnEl.hidden = true;
+    warnEl.setAttribute("role", "status");
+
     layout.insertBefore(bar, history);
     layout.insertBefore(note, history);
+    layout.insertBefore(warnEl, history);
 
     renderChip();
     renderNote();
@@ -1313,11 +1387,17 @@
     new MutationObserver(() => sync(chatPage))
       .observe(chatPage, { attributes: true, attributeFilter: ["hidden"] });
 
-    // the word "Auto" in the interface language
-    localize([T.auto]).then(() => {
-      renderChip();
-      renderNote();
-    });
+    // the words of the chip and of the line under the typing box, in the interface language
+    const refreshWords = () =>
+      localize([T.auto, T.messages, T.points, T.renews, T.notSigned, T.signIn, T.near, T.full]).then(() => {
+        renderChip();
+        renderNote();
+      });
+
+    refreshWords();
+
+    // the interface language was changed in Settings (app.js tells it)
+    document.addEventListener("tinvin:language", refreshWords);
   }
 
   if (document.readyState === "loading") {
