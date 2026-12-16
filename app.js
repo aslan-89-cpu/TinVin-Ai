@@ -111,6 +111,7 @@
   let busy = false;
   let translationRun = 0;
   let translatedNodes = [];
+  let translatedSet = new WeakSet();
 
   const originalText = new WeakMap();
   const originalPlaceholders = new WeakMap();
@@ -227,36 +228,54 @@
     }
   }
 
-  async function postJSON(path, data) {
-    const response = await fetch(API_BASE + path, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(data)
-    });
+  // options (optional): { signal } to cancel the request, { timeout } in milliseconds
+  async function postJSON(path, data, options = {}) {
+    const controller = new AbortController();
+    const outer = options.signal;
+    const stop = () => controller.abort();
 
-    let result;
+    if (outer) {
+      if (outer.aborted) controller.abort();
+      else outer.addEventListener("abort", stop, { once: true });
+    }
+
+    const timer = options.timeout ? setTimeout(stop, options.timeout) : 0;
 
     try {
-      result = await response.json();
-    } catch {
-      throw new Error("The server returned an unreadable response.");
+      const response = await fetch(API_BASE + path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(data),
+        signal: controller.signal
+      });
+
+      let result;
+
+      try {
+        result = await response.json();
+      } catch {
+        throw new Error("The server returned an unreadable response.");
+      }
+
+      if (!response.ok || result.ok === false) {
+        const failure = new Error(
+          result.error ||
+          result.message ||
+          ("Request failed (" + response.status + ")")
+        );
+
+        // the whole answer of the server, for example when the points come back
+        failure.data = result;
+        failure.status = response.status;
+
+        throw failure;
+      }
+
+      return result;
+    } finally {
+      clearTimeout(timer);
+      if (outer) outer.removeEventListener("abort", stop);
     }
-
-    if (!response.ok || result.ok === false) {
-      const failure = new Error(
-        result.error ||
-        result.message ||
-        ("Request failed (" + response.status + ")")
-      );
-
-      // the whole answer of the server, for example when the points come back
-      failure.data = result;
-      failure.status = response.status;
-
-      throw failure;
-    }
-
-    return result;
   }
 
   function extractText(data) {
@@ -356,6 +375,7 @@
     });
 
     translatedNodes = [];
+    translatedSet = new WeakSet();
 
     document.querySelectorAll("[placeholder]").forEach(element => {
       const original = originalPlaceholders.get(element);
@@ -364,6 +384,109 @@
         element.setAttribute("placeholder", original);
       }
     });
+  }
+
+  /* ---------- Interface language ----------
+     1. Texts that were translated before, or that come in the ready-made pack
+        (lang-packs.json), appear at once. No waiting, no AI, no cost.
+     2. The rest is translated by the Worker: first the text that is on the screen,
+        then the rest, a few big requests at a time (not many small ones).
+     3. A request that fails is tried again. What still fails stays in English. */
+
+  // Page text that must never be translated: the person's own messages, answers,
+  // results and names, the language lists, and code.
+  const KEEP_AS_IS =
+    "script,style,.brand,pre,code,textarea," +
+    "#translatorSourceLang,#translatorTargetLang,#chatVoiceLang,#interfaceLang,#themeSelect," +
+    "#chatHistory,#translatorHistory,#tvqr-result-text,#languageStatus,#accountName," +
+    ".history-item,.mp-overlay,.cm-note,.cm-warn";
+
+  // Languages that have a ready-made pack inside lang-packs.json
+  const PACK_FILE = "lang-packs.json";
+  const PACK_VERSION = "1";   // change it together with "v" inside lang-packs.json
+  const packLanguages = ["Sorani Kurdish", "Kurmanji Kurdish", "Arabic", "Persian", "Turkish"];   // exactly the languages inside lang-packs.json
+
+  const CHUNK_SIZE = 28;      // texts in one request
+  const PARALLEL = 3;         // requests at the same time
+
+  let activeRun = null;       // AbortController of the translation that is running
+
+  const hasLetters = text => /\p{L}/u.test(text);
+
+  /* The saved translations of one language, kept in memory (and saved on the phone).
+     app.js and i18n.js share this one object, so nothing is lost. */
+  const caches = {};
+
+  function cacheFor(language) {
+    if (!caches[language]) caches[language] = loadCache(language);
+    return caches[language];
+  }
+
+  let packFile = null;
+  let packRequest = null;
+
+  function fetchPackFile() {
+    if (packFile) return Promise.resolve(packFile);
+
+    if (!packRequest) {
+      packRequest = fetch(PACK_FILE + "?v=" + PACK_VERSION)
+        .then(response => (response.ok ? response.json() : null))
+        .then(data => {
+          if (
+            data &&
+            Array.isArray(data.keys) &&
+            data.packs &&
+            typeof data.packs === "object"
+          ) {
+            packFile = data;
+            return data;
+          }
+
+          packRequest = null;
+          return null;
+        })
+        .catch(() => {
+          packRequest = null;
+          return null;
+        });
+    }
+
+    return packRequest;
+  }
+
+  const packStamp = language => "tinvin_i18n_pack_" + language;
+
+  // Puts the ready-made words of a language into its saved translations.
+  // The first time it loads lang-packs.json; later the phone already has the words.
+  async function ensurePack(language) {
+    if (!packLanguages.includes(language)) return false;
+
+    try {
+      if (localStorage.getItem(packStamp(language)) === PACK_VERSION) return true;
+    } catch {}
+
+    const data = await fetchPackFile();
+    const words = data && data.packs[language];
+
+    if (!Array.isArray(words)) return false;
+
+    const cache = cacheFor(language);
+
+    data.keys.forEach((key, index) => {
+      const value = words[index];
+
+      if (typeof value === "string" && value.trim()) {
+        cache[key] = value.trim();
+      }
+    });
+
+    saveCache(language, cache);
+
+    try {
+      localStorage.setItem(packStamp(language), PACK_VERSION);
+    } catch {}
+
+    return true;
   }
 
   function getTranslatableNodes() {
@@ -381,11 +504,7 @@
       const parent = node.parentElement;
 
       if (!parent || !node.nodeValue.trim()) continue;
-      if (parent.closest("script,style,.brand")) continue;
-
-      if (parent.closest(
-        "#translatorSourceLang,#translatorTargetLang,#chatVoiceLang,#interfaceLang,#themeSelect"
-      )) continue;
+      if (parent.closest(KEEP_AS_IS)) continue;
 
       const original = originalText.get(node) ?? node.nodeValue;
 
@@ -395,66 +514,103 @@
     return items;
   }
 
-  async function requestTranslationBatch(entries, language, runId) {
-    if (!entries.length) return;
+  /* When the Worker says the daily allowance of this connection is used up, nobody
+     (not this file, not i18n.js) asks again until it starts again. */
+  const LIMIT_KEY = "tinvin_i18n_limit";
 
-    if (runId !== translationRun) return;
+  function limitActive() {
+    try {
+      return Date.now() < Number(localStorage.getItem(LIMIT_KEY) || 0);
+    } catch {
+      return false;
+    }
+  }
 
-    const payload = {};
+  function noteLimit(error) {
+    let until = Date.parse((error && error.data && error.data.resetsAt) || "");
 
-    entries.forEach(item => {
-      payload[item.key] = item.text;
-    });
-
-    const result = await postJSON("/api/ai", {
-      tool: "ui-translate",
-      message: JSON.stringify(payload),
-      targetLanguage: language
-    });
-
-    if (runId !== translationRun) return;
-
-    const translated = parseTranslationJSON(extractText(result));
-
-    const missing = entries.filter(item =>
-      !translated ||
-      typeof translated[item.key] !== "string" ||
-      !translated[item.key].trim()
-    );
-
-    if (missing.length) {
-      if (entries.length > 1) {
-        const middle = Math.ceil(entries.length / 2);
-
-        await requestTranslationBatch(
-          entries.slice(0, middle),
-          language,
-          runId
-        );
-
-        await requestTranslationBatch(
-          entries.slice(middle),
-          language,
-          runId
-        );
-
-        return;
-      }
-
-      throw new Error(
-        "The translation service did not return all required text."
-      );
+    if (!Number.isFinite(until) || until < Date.now()) {
+      until = Date.now() + 30 * 60 * 1000;
     }
 
-    entries.forEach(item => {
-      if (runId !== translationRun) return;
+    until = Math.min(until, Date.now() + 24 * 60 * 60 * 1000);
 
-      const value = translated[item.key].trim();
+    try {
+      localStorage.setItem(LIMIT_KEY, String(until));
+    } catch {}
+  }
 
-      if (value) {
-        item.apply(value);
+  const isShown = element => Boolean(element && element.getClientRects().length);
+
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+  // Translates a list of English texts with the Worker.
+  // Tries up to 3 times, asking again only for what is still missing.
+  // Returns { done: Map(English -> translated), failed: [English...], limit: bool }
+  async function translateChunk(texts, language, signal) {
+    const done = new Map();
+    let todo = texts.slice();
+    let limit = false;
+
+    for (let attempt = 0; attempt < 3 && todo.length; attempt++) {
+      if (signal.aborted) break;
+
+      if (limitActive()) {
+        limit = true;
+        break;
       }
-    });
+
+      if (attempt) await wait(attempt * 800);
+      if (signal.aborted) break;
+
+      const payload = {};
+      todo.forEach((text, index) => { payload["s" + index] = text; });
+
+      try {
+        const result = await postJSON(
+          "/api/ai",
+          {
+            tool: "ui-translate",
+            message: JSON.stringify(payload),
+            targetLanguage: language
+          },
+          { signal, timeout: 30000 }
+        );
+
+        const parsed = parseTranslationJSON(extractText(result));
+
+        if (parsed) {
+          const rest = [];
+
+          todo.forEach((text, index) => {
+            const value = parsed["s" + index];
+
+            if (typeof value === "string" && value.trim()) {
+              done.set(text, value.trim());
+            } else {
+              rest.push(text);
+            }
+          });
+
+          todo = rest;
+        }
+      } catch (error) {
+        if (signal.aborted) break;
+
+        // the daily allowance of this connection is used up: asking again is useless
+        if (error && error.data && error.data.error === "limit_reached") {
+          noteLimit(error);
+          limit = true;
+          break;
+        }
+
+        // a request that the server refused for good (not busy, not a bad moment)
+        const status = Number(error && error.status);
+        if (status >= 400 && status < 500 && status !== 408 && status !== 429) break;
+      }
+    }
+
+    return { done, failed: todo, limit };
   }
 
   function setLanguageDirection(language) {
@@ -469,14 +625,26 @@
     }
   }
 
+  function announceLanguage(language) {
+    try {
+      document.dispatchEvent(new CustomEvent("tinvin:language", { detail: { language } }));
+    } catch {}
+  }
+
   async function translateInterface(language) {
     const runId = ++translationRun;
+
+    if (activeRun) activeRun.abort();
+
+    const controller = new AbortController();
+    activeRun = controller;
 
     restoreEnglishText();
 
     if (!language || language === "English") {
       setLanguageDirection("English");
       setStatus("languageStatus", "Interface language: English");
+      announceLanguage("English");
       return;
     }
 
@@ -485,42 +653,69 @@
       return;
     }
 
+    // the writing direction changes at once, the words follow
     setLanguageDirection(language);
 
-    setStatus("languageStatus", "Translating interface...");
+    const cache = cacheFor(language);
+    const hasPack = packLanguages.includes(language);
 
-    const cache = loadCache(language);
+    // a message in the chosen language when the pack has it, English if not
+    const say = text => cache[text] || text;
+
+    setStatus("languageStatus", say("Translating interface..."));
+
+    if (hasPack) {
+      await ensurePack(language);
+
+      if (runId !== translationRun) return;
+
+      setStatus("languageStatus", say("Translating interface..."));
+    }
 
     // Each distinct English text, and every place it should be applied
     const groups = new Map();
 
-    const addItem = (text, apply) => {
+    const addItem = (text, apply, shown) => {
       const key = String(text || "").trim();
-      if (!key) return;
 
-      // Already translated before: apply instantly, no request needed
+      // nothing to translate in "×" or "$14.99"
+      if (!key || !hasLetters(key)) return;
+
+      // Already translated: apply instantly, no request needed
       if (cache[key]) {
         apply(cache[key]);
         return;
       }
 
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push(apply);
+      let group = groups.get(key);
+
+      if (!group) {
+        group = { applies: [], shown: false };
+        groups.set(key, group);
+      }
+
+      group.applies.push(apply);
+      if (shown) group.shown = true;
     };
 
     getTranslatableNodes().forEach(item => {
-      addItem(item.original, value => {
-        if (!item.node.isConnected) return;
+      addItem(
+        item.original,
+        value => {
+          if (!item.node.isConnected) return;
 
-        if (!translatedNodes.some(entry => entry[0] === item.node)) {
-          translatedNodes.push([item.node, item.original]);
-        }
+          if (!translatedSet.has(item.node)) {
+            translatedSet.add(item.node);
+            translatedNodes.push([item.node, item.original]);
+          }
 
-        item.node.nodeValue = item.original.replace(
-          item.original.trim(),
-          value
-        );
-      });
+          item.node.nodeValue = item.original.replace(
+            item.original.trim(),
+            value
+          );
+        },
+        isShown(item.node.parentElement)
+      );
     });
 
     document.querySelectorAll("input[placeholder],textarea[placeholder]")
@@ -530,56 +725,128 @@
           element.getAttribute("placeholder");
 
         if (original) {
-          addItem(original, value => {
-            element.setAttribute("placeholder", value);
-          });
+          addItem(
+            original,
+            value => {
+              element.setAttribute("placeholder", value);
+            },
+            isShown(element)
+          );
         }
       });
 
-    const pending = [...groups.keys()];
-    const batchSize = 12;
-    const batches = [];
+    // what is on the screen now comes first
+    const pending = [...groups.entries()]
+      .sort((a, b) => Number(b[1].shown) - Number(a[1].shown))
+      .map(entry => entry[0]);
 
-    for (let start = 0; start < pending.length; start += batchSize) {
-      batches.push(pending.slice(start, start + batchSize));
-    }
-
-    try {
-      // All batches are sent at the same time, not one after another
-      await Promise.all(batches.map(batch => {
-        const entries = batch.map((text, index) => ({
-          key: "s" + index,
-          text,
-          apply: value => {
-            cache[text] = value;
-            (groups.get(text) || []).forEach(fn => fn(value));
-          }
-        }));
-
-        return requestTranslationBatch(entries, language, runId);
-      }));
-
+    const finish = (complete, reason) => {
       if (runId !== translationRun) return;
 
-      saveCache(language, cache);
-
       setLanguageDirection(language);
+      announceLanguage(language);
 
-      setStatus(
-        "languageStatus",
-        "Interface translated to " + language + "."
-      );
-
-    } catch (error) {
-      if (runId === translationRun) {
-        saveCache(language, cache);
-
+      if (complete) {
+        setStatus("languageStatus", say("Interface translated."));
+      } else if (reason === "limit") {
         setStatus(
           "languageStatus",
-          "Could not translate the full interface: " +
-          (error.message || "Please try again.")
+          "The free translation limit of this connection is used up for today. " +
+          "What was translated stays; choose the language again tomorrow for the rest."
+        );
+      } else if (reason === "none") {
+        setStatus(
+          "languageStatus",
+          "Could not translate the interface. Check your internet connection and choose the language again."
+        );
+      } else {
+        setStatus(
+          "languageStatus",
+          say("Some text is still in English because the translation service is busy. Choose the language again to try once more.")
         );
       }
+    };
+
+    if (!pending.length) {
+      finish(true);
+      return;
+    }
+
+    // With a ready-made pack the screen is already in the language: only a few
+    // changing texts are left (for example numbers), they are done quietly.
+    const quiet = hasPack;
+
+    if (quiet) finish(true);
+
+    const chunks = [];
+
+    for (let start = 0; start < pending.length; start += CHUNK_SIZE) {
+      chunks.push(pending.slice(start, start + CHUNK_SIZE));
+    }
+
+    let finished = 0;
+    let translatedCount = 0;
+    let limitReached = false;
+    const failed = [];
+
+    const handle = async chunk => {
+      if (limitReached) {
+        failed.push(...chunk);
+        return;
+      }
+
+      const result = await translateChunk(chunk, language, controller.signal);
+
+      result.done.forEach((value, text) => {
+        cache[text] = value;
+
+        if (runId === translationRun) {
+          (groups.get(text)?.applies || []).forEach(apply => apply(value));
+        }
+      });
+
+      translatedCount += result.done.size;
+
+      // keep what we have, even if the page is closed now
+      if (result.done.size) saveCache(language, cache);
+
+      failed.push(...result.failed);
+      if (result.limit) limitReached = true;
+
+      finished += chunk.length;
+
+      if (!quiet && runId === translationRun) {
+        setStatus(
+          "languageStatus",
+          say("Translating interface...") + " " +
+          Math.round((finished / pending.length) * 100) + "%"
+        );
+      }
+    };
+
+    // a few requests at a time, each one takes the next chunk
+    let next = 0;
+
+    const lane = async () => {
+      while (next < chunks.length && runId === translationRun) {
+        await handle(chunks[next++]);
+      }
+    };
+
+    await Promise.all(
+      Array.from({ length: Math.min(PARALLEL, chunks.length) }, lane)
+    );
+
+    if (runId !== translationRun || quiet) return;
+
+    if (!failed.length) {
+      finish(true);
+    } else if (limitReached) {
+      finish(false, "limit");
+    } else if (!translatedCount) {
+      finish(false, "none");
+    } else {
+      finish(false, "some");
     }
   }
 
@@ -611,7 +878,14 @@
     getLastOutput: () => lastOutput,
     getActiveTool: () => activeTab,
     getBusy: () => busy,
-    setBusy: value => { busy = Boolean(value); }
+    setBusy: value => { busy = Boolean(value); },
+
+    // the saved translations of the interface (shared with i18n.js)
+    cacheFor,
+    saveCache: language => saveCache(language, cacheFor(language)),
+    ensurePack,
+    limitActive,
+    noteLimit
   };
 
   // Main tab navigation
@@ -726,4 +1000,56 @@
   }
 
   showWorkspaceTab("chatPage");
+})();
+
+/* ---------- Installed app (Add to Home Screen): the page must not bounce up and down ----------
+   home.css already says "overscroll-behavior: none". This does the same on an iPhone that
+   ignores it, and only when the page has nothing to scroll (a list, a chat or a text box
+   that can scroll, and a page that is longer than the screen, keep scrolling normally). */
+(() => {
+  "use strict";
+
+  const standalone =
+    window.navigator.standalone === true ||
+    (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches);
+
+  if (!standalone) return;
+
+  document.documentElement.classList.add("pwa");
+
+  const canScroll = node => {
+    for (let item = node; item && item.nodeType === 1; item = item.parentElement) {
+      if (item === document.documentElement) break;
+
+      const style = getComputedStyle(item);
+      const y = /(auto|scroll)/.test(style.overflowY) && item.scrollHeight > item.clientHeight + 1;
+      const x = /(auto|scroll)/.test(style.overflowX) && item.scrollWidth > item.clientWidth + 1;
+
+      if (item !== document.body && (x || y)) return true;
+    }
+
+    return false;
+  };
+
+  const pageCanScroll = () => {
+    const root = document.scrollingElement || document.documentElement;
+    if (root.scrollHeight <= root.clientHeight + 1) return false;
+
+    // (overflow: hidden on the page - an open drawer, the chat - means it does not scroll)
+    return ![document.documentElement, document.body].some(
+      item => getComputedStyle(item).overflowY === "hidden"
+    );
+  };
+
+  document.addEventListener(
+    "touchmove",
+    event => {
+      if (!event.cancelable || event.touches.length !== 1) return;
+      if (event.target.closest && event.target.closest("input,textarea,select,[contenteditable='true']")) return;
+      if (pageCanScroll() || canScroll(event.target)) return;
+
+      event.preventDefault();
+    },
+    { passive: false }
+  );
 })();
