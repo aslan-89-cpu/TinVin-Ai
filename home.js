@@ -234,9 +234,16 @@
   /* ----- Backup microphone -----
      Many iPhones cannot use the browser's own speech engine (Dictation or Siri is off,
      or the language is missing, for example Kurdish). Then the app records a short voice
-     message itself and the server writes down the words. */
+     message itself and the server writes down the words.
+
+     The sound is recorded raw and saved as a small WAV file (16 kHz, one channel). Every
+     server reads that. The phone's own recorder (MediaRecorder) is only the second choice:
+     an iPhone makes MP4 files with it that are sometimes empty or cut into odd pieces,
+     and then the server hears nothing. */
 
   const BACKUP_KEY = "tinvin_voice_backup";
+  const NO_WAV_KEY = "tinvin_voice_nowav";          // this phone did not give any sound with the raw way
+  const SILENT_KEY = "tinvin_voice_silent";         // how many silent raw recordings in a row
 
   // problems of the browser's own engine that the backup microphone can solve
   const BACKUP_REASONS = new Set([
@@ -247,31 +254,48 @@
   // problems that belong to this phone (not to one language or one moment): remembered
   const REMEMBER_REASONS = new Set(["unsupported", "service-not-allowed", "not-allowed", "noStart"]);
 
-  const preferBackup = () => {
+  const recent = key => {
     try {
-      const at = Number(localStorage.getItem(BACKUP_KEY)) || 0;
+      const at = Number(localStorage.getItem(key)) || 0;
       return at > 0 && Date.now() - at < 7 * 864e5;
     } catch {
       return false;
     }
   };
 
-  const rememberBackup = () => {
-    try { localStorage.setItem(BACKUP_KEY, String(Date.now())); } catch {}
+  const remember = key => {
+    try { localStorage.setItem(key, String(Date.now())); } catch {}
   };
 
-  const forgetBackup = () => {
-    try { localStorage.removeItem(BACKUP_KEY); } catch {}
+  const forget = key => {
+    try { localStorage.removeItem(key); } catch {}
+  };
+
+  const preferBackup = () => recent(BACKUP_KEY);
+  const rememberBackup = () => remember(BACKUP_KEY);
+  const forgetBackup = () => forget(BACKUP_KEY);
+
+  const audioContextClass = () => window.AudioContext || window.webkitAudioContext || null;
+
+  const isIPhone = () =>
+    /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
+  // opened from the Home Screen (not in Safari)
+  const isInstalledApp = () => {
+    try {
+      return navigator.standalone === true ||
+        Boolean(window.matchMedia && window.matchMedia("(display-mode: standalone)").matches);
+    } catch {
+      return false;
+    }
   };
 
   const canRecord = () =>
-    Boolean(navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
+    Boolean(navigator.mediaDevices?.getUserMedia && (audioContextClass() || window.MediaRecorder));
 
   function pickRecorderType() {
-    const iphone = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
-      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-
-    const wanted = iphone
+    const wanted = isIPhone()
       ? ["audio/mp4", "audio/webm;codecs=opus", "audio/webm"]
       : ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"];
 
@@ -326,7 +350,7 @@
           signal: controller.signal,
           body: JSON.stringify({
             audio,
-            mimeType: blob.type || "audio/mp4",
+            mimeType: blob.type || "audio/wav",
             language: options.lang || options.code || "",
             languageName: options.languageName || ""
           })
@@ -359,10 +383,260 @@
         );
       }
 
-      return String(data.text || "").trim();
+      return {
+        text: String(data.text || "").trim(),
+        engine: String(data.engine || ""),
+        model: String(data.model || ""),
+        note: String(data.note || "")
+      };
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  /* ----- Recording: the raw sound, saved as WAV ----- */
+
+  const WAV_RATE = 16000;
+
+  // The sound system must be opened inside the tap: a phone refuses to start it later.
+  function createContext() {
+    const Context = audioContextClass();
+    if (!Context) return null;
+
+    try {
+      const ctx = new Context();
+      if (ctx.state === "suspended" && ctx.resume) ctx.resume().catch(() => {});
+      return ctx;
+    } catch {
+      return null;
+    }
+  }
+
+  const closeContext = ctx => {
+    try {
+      const done = ctx && ctx.close && ctx.close();
+      if (done && done.catch) done.catch(() => {});
+    } catch {}
+  };
+
+  function waitRunning(ctx, ms = 1200) {
+    if (ctx.state === "running") return Promise.resolve();
+
+    return Promise.race([
+      Promise.resolve(ctx.resume && ctx.resume()).catch(() => {}),
+      new Promise(resolve => setTimeout(resolve, ms))
+    ]);
+  }
+
+  // The pieces of raw sound -> one WAV file (16 kHz, one channel, 16 bits)
+  function buildWav(parts, total, rate, peak) {
+    const all = new Float32Array(total);
+    let at = 0;
+
+    for (const part of parts) {
+      all.set(part, at);
+      at += part.length;
+    }
+
+    // fewer samples: the average of each small group (it also takes away some hiss)
+    const step = rate / WAV_RATE;
+    const count = Math.floor(all.length / step);
+    const pcm = new Float32Array(count);
+
+    if (step === 1) {
+      pcm.set(all.subarray(0, count));
+    } else {
+      for (let i = 0; i < count; i++) {
+        const from = Math.floor(i * step);
+        const to = Math.max(from + 1, Math.min(all.length, Math.floor((i + 1) * step)));
+        let sum = 0;
+
+        for (let j = from; j < to; j++) sum += all[j];
+
+        pcm[i] = sum / (to - from);
+      }
+    }
+
+    // a quiet recording is made louder (up to 8 times) so that the server can hear it
+    let top = 0;
+
+    for (let i = 0; i < count; i++) {
+      const v = pcm[i] < 0 ? -pcm[i] : pcm[i];
+      if (v > top) top = v;
+    }
+
+    const gain = top > 0.004 && top < 0.7 ? Math.min(8, 0.7 / top) : 1;
+
+    const buffer = new ArrayBuffer(44 + count * 2);
+    const view = new DataView(buffer);
+
+    const write = (offset, text) => {
+      for (let i = 0; i < text.length; i++) view.setUint8(offset + i, text.charCodeAt(i));
+    };
+
+    write(0, "RIFF");
+    view.setUint32(4, 36 + count * 2, true);
+    write(8, "WAVE");
+    write(12, "fmt ");
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);                 // PCM
+    view.setUint16(22, 1, true);                 // one channel
+    view.setUint32(24, WAV_RATE, true);
+    view.setUint32(28, WAV_RATE * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    write(36, "data");
+    view.setUint32(40, count * 2, true);
+
+    for (let i = 0; i < count; i++) {
+      const v = Math.max(-1, Math.min(1, pcm[i] * gain));
+      view.setInt16(44 + i * 2, v < 0 ? v * 0x8000 : v * 0x7fff, true);
+    }
+
+    return {
+      kind: "wav",
+      blob: new Blob([buffer], { type: "audio/wav" }),
+      seconds: count / WAV_RATE,
+      peak
+    };
+  }
+
+  // First choice. Returns null when this phone cannot do it.
+  function wavCapture(ctx, stream) {
+    if (!ctx || ctx.state !== "running" || !ctx.createScriptProcessor) return null;
+
+    let source;
+    let node;
+    let mute;
+
+    try {
+      source = ctx.createMediaStreamSource(stream);
+      node = ctx.createScriptProcessor(4096, 1, 1);
+      mute = ctx.createGain();
+      mute.gain.value = 0;                       // the sound goes through, but is not played
+    } catch {
+      return null;
+    }
+
+    const parts = [];
+    let total = 0;
+    let peak = 0;
+    let open = true;
+
+    node.onaudioprocess = event => {
+      if (!open) return;
+
+      const input = event.inputBuffer.getChannelData(0);
+      const copy = new Float32Array(input.length);        // the browser uses its own buffer again
+
+      copy.set(input);
+
+      for (let i = 0; i < copy.length; i++) {
+        const v = copy[i] < 0 ? -copy[i] : copy[i];
+        if (v > peak) peak = v;
+      }
+
+      parts.push(copy);
+      total += copy.length;
+    };
+
+    try {
+      source.connect(node);
+      node.connect(mute);
+      mute.connect(ctx.destination);
+    } catch {
+      return null;
+    }
+
+    return {
+      kind: "wav",
+      stop() {
+        open = false;
+
+        try { source.disconnect(); } catch {}
+        try { node.disconnect(); } catch {}
+        try { mute.disconnect(); } catch {}
+
+        node.onaudioprocess = null;
+
+        return Promise.resolve(buildWav(parts, total, ctx.sampleRate || 48000, peak));
+      }
+    };
+  }
+
+  // Second choice: the phone's own recorder
+  function recorderCapture(stream) {
+    if (!window.MediaRecorder) return null;
+
+    const type = pickRecorderType();
+    let recorder;
+
+    try {
+      recorder = type
+        ? new window.MediaRecorder(stream, { mimeType: type })
+        : new window.MediaRecorder(stream);
+    } catch {
+      return null;
+    }
+
+    const chunks = [];
+    let startedAt = 0;
+    let waiting = null;                    // settles the answer of stop()
+    let guard = 0;
+
+    recorder.ondataavailable = event => {
+      if (event.data && event.data.size) chunks.push(event.data);
+    };
+
+    const result = () => ({
+      kind: "recorder",
+      blob: new Blob(chunks, { type: recorder.mimeType || type || "audio/mp4" }),
+      seconds: startedAt ? (Date.now() - startedAt) / 1000 : 0,
+      peak: undefined
+    });
+
+    const capture = {
+      kind: "recorder",
+      onerror: null,
+      onended: null,
+
+      start() {
+        recorder.onerror = () => capture.onerror && capture.onerror();
+
+        recorder.onstop = () => {
+          if (waiting) waiting();
+          else if (capture.onended) capture.onended();
+        };
+
+        recorder.start(1000);              // a piece every second (one big piece is what Safari gets wrong)
+        startedAt = Date.now();
+      },
+
+      stop() {
+        return new Promise(resolve => {
+          let done = false;
+
+          waiting = () => {
+            if (done) return;
+            done = true;
+            clearTimeout(guard);
+            resolve(result());
+          };
+
+          if (recorder.state === "inactive") {
+            waiting();                       // it stopped by itself already
+            return;
+          }
+
+          try { recorder.stop(); } catch {}
+
+          // a phone that never says "stopped" must not keep the button on "listening" for ever
+          guard = setTimeout(waiting, 4000);
+        });
+      }
+    };
+
+    return capture;
   }
 
   async function startBackup(options, reason) {
@@ -375,14 +649,37 @@
     }
   }
 
+  // A short line with the numbers of the recording. It stays small and is never translated,
+  // so that a message like "Nothing heard" can be understood (and repaired) from a screenshot.
+  function recordingInfo(result, answer) {
+    const parts = [];
+
+    if (result) {
+      parts.push((result.seconds || 0).toFixed(1) + " s");
+      if (result.blob) parts.push(Math.max(1, Math.round(result.blob.size / 1024)) + " KB");
+      if (typeof result.peak === "number") parts.push("peak " + result.peak.toFixed(2));
+      parts.push(result.kind);
+    }
+
+    if (answer && answer.engine) parts.push(answer.engine);
+    if (answer && answer.note) parts.push(answer.note.slice(0, 90));
+
+    return parts.length ? " [" + parts.join(" · ") + "]" : "";
+  }
+
   async function openBackup(options, reason) {
     const { button, say, onText } = options;
     const tail = options.languageName ? " (" + options.languageName + ")" : "";
+
+    // The sound system is opened here, inside the tap
+    const ctx = recent(NO_WAV_KEY) ? null : createContext();
     let stream;
 
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch (error) {
+      closeContext(ctx);
+
       const name = error?.name || "";
 
       if (name === "NotAllowedError" || name === "SecurityError") {
@@ -398,46 +695,39 @@
       return;
     }
 
-    const type = pickRecorderType();
-    let recorder;
+    let capture = null;
 
-    try {
-      recorder = type
-        ? new window.MediaRecorder(stream, { mimeType: type })
-        : new window.MediaRecorder(stream);
-    } catch {
+    if (ctx) {
+      await waitRunning(ctx);
+      capture = wavCapture(ctx, stream);
+    }
+
+    if (!capture) {
+      closeContext(ctx);
+      capture = recorderCapture(stream);
+    }
+
+    if (!capture) {
       stream.getTracks().forEach(track => track.stop());
       say(MIC_TEXT.voiceFailed);
       return;
     }
 
-    const chunks = [];
     let cancelled = false;
     let finished = false;
+    let stopping = false;
     let timer = 0;
-    let stopGuard = 0;
-
-    recorder.ondataavailable = event => {
-      if (event.data && event.data.size) chunks.push(event.data);
-    };
 
     const release = () => {
       clearTimeout(timer);
-      clearTimeout(stopGuard);
       stream.getTracks().forEach(track => track.stop());
+      closeContext(ctx);
       button.classList.remove("listening");
       backup = null;
     };
 
-    recorder.onerror = () => {
-      if (finished) return;
-      finished = true;
-      release();
-      say(MIC_TEXT.voiceFailed);
-    };
-
     // The recording is over: write the words down
-    const finish = async () => {
+    const finish = async result => {
       if (finished) return;
       finished = true;
       release();
@@ -447,10 +737,32 @@
         return;
       }
 
-      const blob = new Blob(chunks, { type: recorder.mimeType || type || "audio/mp4" });
-
-      if (blob.size < 1500) {
+      if (!result || !result.blob) {
         say(MIC_TEXT["no-speech"]);
+        return;
+      }
+
+      // The raw way gave only silence: nothing is sent. Twice in a row: this phone gets the
+      // other way (the phone's own recorder) from now on.
+      if (result.kind === "wav") {
+        if (result.peak < 0.002) {
+          let times = 0;
+
+          try { times = (Number(localStorage.getItem(SILENT_KEY)) || 0) + 1; } catch {}
+          try { localStorage.setItem(SILENT_KEY, String(times)); } catch {}
+
+          if (times >= 2) remember(NO_WAV_KEY);
+
+          // no signal at all: the microphone is taken by something else (or covered / blocked)
+          say(result.peak < 0.0005 ? MIC_TEXT["audio-capture"] : MIC_TEXT["no-speech"], recordingInfo(result));
+          return;
+        }
+
+        forget(SILENT_KEY);
+      }
+
+      if (result.seconds < 0.4 || result.blob.size < 1500) {
+        say(MIC_TEXT["no-speech"], recordingInfo(result));
         return;
       }
 
@@ -458,13 +770,13 @@
       say(MIC_TEXT.writing);
 
       try {
-        const text = await transcribe(blob, options);
+        const answer = await transcribe(result.blob, options);
 
-        if (text) {
-          onText(text);
+        if (answer.text) {
+          onText(answer.text);
           say("");
         } else {
-          say(MIC_TEXT["no-speech"]);
+          say(MIC_TEXT["no-speech"], recordingInfo(result, answer));
         }
       } catch (error) {
         say(error && error.cancelled ? "" : (error.userMessage || MIC_TEXT.voiceFailed));
@@ -474,26 +786,36 @@
       }
     };
 
-    recorder.onstop = finish;
+    const stopRecording = () => {
+      if (stopping || finished) return;
+      stopping = true;
+      clearTimeout(timer);
+
+      Promise.resolve()
+        .then(() => capture.stop())
+        .then(finish, () => finish(null));
+    };
+
+    capture.onerror = () => {
+      if (finished) return;
+      finished = true;
+      release();
+      say(MIC_TEXT.voiceFailed);
+    };
+
+    capture.onended = stopRecording;
 
     backup = {
-      stop() {
-        if (recorder.state !== "inactive") {
-          try { recorder.stop(); } catch {}
-        }
+      stop: stopRecording,
 
-        // a phone that never says "stopped" must not keep the button on "listening" for ever
-        clearTimeout(stopGuard);
-        stopGuard = setTimeout(finish, 4000);
-      },
       cancel() {
         cancelled = true;
-        this.stop();
+        stopRecording();
       }
     };
 
     try {
-      recorder.start();
+      if (capture.start) capture.start();
     } catch {
       finished = true;
       release();
@@ -569,8 +891,13 @@
       return;
     }
 
-    // this phone (or this language) is known not to work with the browser's own engine
-    if ((options.backupOnly || preferBackup()) && canRecord()) {
+    // This phone (or this language) is known not to work with the browser's own engine.
+    // An iPhone's own engine is only trusted for English, in Safari (for other languages it
+    // often hears nothing without any error, and an app from the Home Screen does not get the
+    // engine at all): there the server writes the words down.
+    const phoneNeedsServer = isIPhone() && (isInstalledApp() || !/^en(-|$)/i.test(lang || ""));
+
+    if ((options.backupOnly || preferBackup() || phoneNeedsServer) && canRecord()) {
       startBackup(options, "noStart");
       return;
     }
