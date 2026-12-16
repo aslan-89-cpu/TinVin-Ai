@@ -32,6 +32,67 @@
   const IMAGE_PLAN_MESSAGE =
     "Images are available in the Premium and Pro plans. Sign in or upgrade to use them.";
 
+  // Premium and Pro get new points every 8 hours. {time} is when they come back.
+  // Shown when the points of this period are used up (or not enough for an image)
+  const WINDOW_MESSAGE =
+    "You have used all your points for now. They come back at {time}.";
+
+  const WINDOW_IMAGE_MESSAGE =
+    "You do not have enough points left for an image. They come back at {time}.";
+
+  // Shown when a Premium or Pro person has used all of today's messages
+  const DAY_LIMIT_MESSAGE =
+    "You have reached today's message limit. It starts again at {time}.";
+
+  // A time like "11:00 AM" on the person's own clock ("" if it is not a time)
+  function clockText(iso) {
+    if (!iso) return "";
+
+    const date = new Date(iso);
+
+    return Number.isNaN(date.getTime())
+      ? ""
+      : date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  }
+
+  // Translates a message that has {time} in it, then puts the time in
+  async function sayWithTime(text, iso) {
+    const time = clockText(iso);
+    let out = text;
+
+    try {
+      out = (await window.TinVinI18n?.t?.(text)) ?? text;
+    } catch {
+      out = text;
+    }
+
+    if (out.includes("{time}")) return out.split("{time}").join(time);
+
+    // the translation lost the place for the time: add it at the end
+    return out + " (" + time + ")";
+  }
+
+  // The message for a "limit_reached" answer of a Premium or Pro person, or ""
+  // when the older message (and the Premium page) is the right thing to show
+  async function paidLimitMessage(error) {
+    const data = error?.data || {};
+
+    if (!clockText(data.resetsAt)) return "";
+
+    if (data.reason === "window") {
+      return sayWithTime(
+        data.needed > 1 ? WINDOW_IMAGE_MESSAGE : WINDOW_MESSAGE,
+        data.resetsAt
+      );
+    }
+
+    if (!data.reason && (data.plan === "premium" || data.plan === "pro")) {
+      return sayWithTime(DAY_LIMIT_MESSAGE, data.resetsAt);
+    }
+
+    return "";
+  }
+
   function getElement(id) {
     return typeof $ === "function" ? $(id) : document.getElementById(id);
   }
@@ -698,7 +759,18 @@
       console.error("Translated image creation failed:", error);
 
       if (statusElement) {
-        if (error.message === "images_for_paid_plans") {
+        const paidText = error.message === "limit_reached"
+          ? await paidLimitMessage(error)
+          : "";
+
+        if (paidText) {
+          statusElement.textContent = paidText;
+        } else if (error.message === "limit_reached") {
+          statusElement.textContent = await (
+            window.TinVinI18n?.t?.(LIMIT_MESSAGE) ?? LIMIT_MESSAGE
+          );
+          window.TinVinPremium?.open?.();
+        } else if (error.message === "images_for_paid_plans") {
           statusElement.textContent = await (
             window.TinVinI18n?.t?.(IMAGE_PLAN_MESSAGE) ?? IMAGE_PLAN_MESSAGE
           );
@@ -740,11 +812,17 @@
       }
 
       if (!response.ok || data.ok === false) {
-        throw new Error(
+        const failure = new Error(
           data.error ||
           data.message ||
           ("Request failed (" + response.status + ")")
         );
+
+        // the whole answer of the server, for example when the points come back
+        failure.data = data;
+        failure.status = response.status;
+
+        throw failure;
       }
 
       const text = extractTranslation(data);
@@ -934,12 +1012,19 @@
       console.error("TinVin Translator error:", error);
 
       if (error?.message === "limit_reached") {
-        const limitText = await (
-          window.TinVinI18n?.t?.(LIMIT_MESSAGE) ?? LIMIT_MESSAGE
-        );
+        // Premium or Pro: say when the points (or the messages) come back
+        const paidText = await paidLimitMessage(error);
 
-        showStatus(limitText);
-        window.TinVinPremium?.open?.();
+        if (paidText) {
+          showStatus(paidText);
+        } else {
+          const limitText = await (
+            window.TinVinI18n?.t?.(LIMIT_MESSAGE) ?? LIMIT_MESSAGE
+          );
+
+          showStatus(limitText);
+          window.TinVinPremium?.open?.();
+        }
       } else if (error?.message === "images_for_paid_plans") {
         const imageText = await (
           window.TinVinI18n?.t?.(IMAGE_PLAN_MESSAGE) ?? IMAGE_PLAN_MESSAGE
