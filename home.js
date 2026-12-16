@@ -37,7 +37,13 @@
   });
 
   document.querySelectorAll("[data-open]").forEach(button => {
-    button.addEventListener("click", () => core.openTool(button.dataset.open));
+    button.addEventListener("click", () => {
+      core.openTool(button.dataset.open);
+
+      // Chosen in the side menu: close the menu, so it is not left open
+      // (and the page locked) behind a full-screen page.
+      if (button.closest("#mainSidebar")) $("closeMenu")?.click();
+    });
   });
 
   $("homePremiumBtn")?.addEventListener("click", () => {
@@ -80,13 +86,62 @@
     document.querySelector("#chatPage .chat-attach-btn")?.click();
   });
 
+  /* ---------- Translator: full screen, like AI Chat ---------- */
+
+  (() => {
+    const page = $("translatorPage");
+    if (!page) return;
+
+    const root = document.documentElement;
+
+    // The same numbers that AI Chat uses (chat-models.js writes them): the part of the screen
+    // that can be seen. When the keyboard is open an iPhone slides the page up, so the box
+    // under the text would be lost. If chat-models.js did not write them, do it here.
+    if (!root.style.getPropertyValue("--vvh")) {
+      const vv = window.visualViewport;
+
+      const fit = () => {
+        const tall = vv && vv.height >= 120;
+        const height = tall ? vv.height : window.innerHeight;
+        const top = tall ? Math.max(0, vv.offsetTop) : 0;
+
+        root.style.setProperty("--vvh", Math.round(height) + "px");
+        root.style.setProperty("--vvt", Math.round(top) + "px");
+        root.classList.toggle("kb-open", window.innerHeight - height > 120);
+      };
+
+      fit();
+
+      if (vv) {
+        vv.addEventListener("resize", fit);
+        vv.addEventListener("scroll", fit);
+      }
+
+      window.addEventListener("resize", fit);
+      window.addEventListener("orientationchange", () => setTimeout(fit, 300));
+    }
+
+    const sync = () => {
+      const open = !page.hidden;
+
+      page.classList.toggle("tr-fullscreen", open);
+      document.body.classList.toggle("tr-on", open);
+    };
+
+    sync();
+
+    new MutationObserver(sync)
+      .observe(page, { attributes: true, attributeFilter: ["hidden"] });
+  })();
+
   /* ---------- Microphone helper ---------- */
 
-  let activeRecognition = null;     // the browser's own speech engine is listening
+  let engine = null;                // the browser's own speech engine is listening: { recognition, stopByUser, reset }
   let manualStop = false;
   let backup = null;                // the backup microphone is recording: { stop, cancel }
   let backupBusy = false;           // a recording is being written down on the server
   let backupStarting = false;       // the backup microphone is being opened (permission question)
+  let writing = null;               // the request that writes it down: { cancel }
 
   /* What to tell the person when the microphone does not work.
      (iPhone wording, because that is where voice input is the fussiest.) */
@@ -103,6 +158,8 @@
       "The microphone is busy. If you are in a phone call or another app uses the microphone, finish that first, then try again.",
     network:
       "Voice input needs an internet connection. Check it and try again.",
+    slow:
+      "The voice server is too slow right now. Please try again in a moment.",
     "language-not-supported":
       "Voice input does not support this language. Choose another language, or type.",
     "no-speech":
@@ -111,6 +168,8 @@
       "Voice input was stopped. Tap the microphone and try again.",
     noStart:
       "The microphone has not started yet. If nothing happens, check Dictation and Siri (Settings > General > Keyboard) and the microphone permission for this site.",
+    listening:
+      "Listening... speak now.",
     recording:
       "Listening... speak, then tap the microphone again.",
     writing:
@@ -124,21 +183,50 @@
   };
 
   /* Writes a message under the box. Messages that need attention are drawn brighter
-     for a while, so they are not missed. */
-  function statusSay(id) {
-    return text => {
-      core.setStatus(id, text);
+     for a while, so they are not missed. A fixed message is also written again in the
+     language of the app a moment later (when the app is not in English).
+     `tail` is a small addition that is never translated (the name of the language). */
 
+  const appLanguageName = () => {
+    try {
+      return localStorage.getItem("tinvin_language") || "English";
+    } catch {
+      return "English";
+    }
+  };
+
+  function inAppLanguage(text) {
+    const t = window.TinVinI18n && window.TinVinI18n.t;
+
+    if (!t || appLanguageName() === "English") return Promise.resolve(text);
+
+    return Promise.race([
+      Promise.resolve(t(text)).catch(() => text),
+      new Promise(resolve => setTimeout(() => resolve(text), 2500))
+    ]);
+  }
+
+  function statusSay(id) {
+    return (text, tail = "") => {
       const box = $(id);
+
+      core.setStatus(id, text ? text + tail : "");
       if (!box) return;
 
       const needsEyes = Boolean(text) && !/^Listening|^Writing down/.test(text);
       box.classList.toggle("mic-note", needsEyes);
+      box._micShown = text || "";
 
       clearTimeout(box._micNoteTimer);
 
       if (needsEyes) {
         box._micNoteTimer = setTimeout(() => box.classList.remove("mic-note"), 15000);
+      }
+
+      if (text) {
+        inAppLanguage(text).then(done => {
+          if (done && done !== text && box._micShown === text) core.setStatus(id, done + tail);
+        });
       }
     };
   }
@@ -207,49 +295,74 @@
 
   const voiceError = message => Object.assign(new Error(message), { userMessage: message });
 
+  // The server must answer within this time, or the microphone is free again
+  const WRITE_TIMEOUT = 35000;
+
   async function transcribe(blob, options) {
     const audio = await blobToBase64(blob);
-    let response;
+    const controller = new AbortController();
+    let cancelled = false;
+    let timedOut = false;
+
+    writing = {
+      cancel() {
+        cancelled = true;
+        controller.abort();
+      }
+    };
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, WRITE_TIMEOUT);
 
     try {
-      response = await fetch(core.API_BASE + "/api/transcribe", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          audio,
-          mimeType: blob.type || "audio/mp4",
-          language: options.lang || "",
-          languageName: options.languageName || ""
-        })
-      });
-    } catch {
-      throw voiceError(MIC_TEXT.network);
+      let response;
+
+      try {
+        response = await fetch(core.API_BASE + "/api/transcribe", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: JSON.stringify({
+            audio,
+            mimeType: blob.type || "audio/mp4",
+            language: options.lang || options.code || "",
+            languageName: options.languageName || ""
+          })
+        });
+      } catch {
+        if (cancelled) throw Object.assign(new Error("cancelled"), { cancelled: true });
+        throw voiceError(timedOut ? MIC_TEXT.slow : MIC_TEXT.network);
+      }
+
+      let data = null;
+
+      try {
+        data = await response.json();
+      } catch {}
+
+      if (response.status === 404) {
+        forgetBackup();                       // the browser's own engine may work next time
+        throw voiceError(MIC_TEXT.serverOld);
+      }
+
+      if (response.status === 429) {
+        throw voiceError(MIC_TEXT.voiceLimit);
+      }
+
+      if (!response.ok || !data || data.ok === false) {
+        throw voiceError(
+          data && typeof data.error === "string" && data.error.length < 220 && data.error !== "voice_limit_reached"
+            ? data.error
+            : MIC_TEXT.voiceFailed
+        );
+      }
+
+      return String(data.text || "").trim();
+    } finally {
+      clearTimeout(timer);
     }
-
-    let data = null;
-
-    try {
-      data = await response.json();
-    } catch {}
-
-    if (response.status === 404) {
-      forgetBackup();                       // the browser's own engine may work next time
-      throw voiceError(MIC_TEXT.serverOld);
-    }
-
-    if (response.status === 429) {
-      throw voiceError(MIC_TEXT.voiceLimit);
-    }
-
-    if (!response.ok || !data || data.ok === false) {
-      throw voiceError(
-        data && typeof data.error === "string" && data.error.length < 220 && data.error !== "voice_limit_reached"
-          ? data.error
-          : MIC_TEXT.voiceFailed
-      );
-    }
-
-    return String(data.text || "").trim();
   }
 
   async function startBackup(options, reason) {
@@ -264,6 +377,7 @@
 
   async function openBackup(options, reason) {
     const { button, say, onText } = options;
+    const tail = options.languageName ? " (" + options.languageName + ")" : "";
     let stream;
 
     try {
@@ -299,7 +413,9 @@
 
     const chunks = [];
     let cancelled = false;
+    let finished = false;
     let timer = 0;
+    let stopGuard = 0;
 
     recorder.ondataavailable = event => {
       if (event.data && event.data.size) chunks.push(event.data);
@@ -307,17 +423,23 @@
 
     const release = () => {
       clearTimeout(timer);
+      clearTimeout(stopGuard);
       stream.getTracks().forEach(track => track.stop());
       button.classList.remove("listening");
       backup = null;
     };
 
     recorder.onerror = () => {
+      if (finished) return;
+      finished = true;
       release();
       say(MIC_TEXT.voiceFailed);
     };
 
-    recorder.onstop = async () => {
+    // The recording is over: write the words down
+    const finish = async () => {
+      if (finished) return;
+      finished = true;
       release();
 
       if (cancelled) {
@@ -345,17 +467,24 @@
           say(MIC_TEXT["no-speech"]);
         }
       } catch (error) {
-        say(error.userMessage || MIC_TEXT.voiceFailed);
+        say(error && error.cancelled ? "" : (error.userMessage || MIC_TEXT.voiceFailed));
       } finally {
         backupBusy = false;
+        writing = null;
       }
     };
+
+    recorder.onstop = finish;
 
     backup = {
       stop() {
         if (recorder.state !== "inactive") {
           try { recorder.stop(); } catch {}
         }
+
+        // a phone that never says "stopped" must not keep the button on "listening" for ever
+        clearTimeout(stopGuard);
+        stopGuard = setTimeout(finish, 4000);
       },
       cancel() {
         cancelled = true;
@@ -366,21 +495,32 @@
     try {
       recorder.start();
     } catch {
+      finished = true;
       release();
       say(MIC_TEXT.voiceFailed);
       return;
     }
 
     button.classList.add("listening");
-    say(MIC_TEXT.recording);
+    say(MIC_TEXT.recording, tail);
 
     // never longer than 30 seconds
     timer = setTimeout(() => backup && backup.stop(), 30000);
   }
 
-  // leaving the app while recording: let go of the microphone
+  // Lets go of everything: the engine, the recording and the writing down
+  function cancelVoice() {
+    if (engine) engine.reset("");
+    if (backup) backup.cancel();
+    if (writing) writing.cancel();
+  }
+
+  // leaving the app while listening: let go of the microphone
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden && backup) backup.cancel();
+    if (!document.hidden) return;
+
+    if (engine) engine.reset("");
+    if (backup) backup.cancel();
   });
 
   // The browser's own engine failed: use the backup microphone when it can help,
@@ -399,9 +539,16 @@
 
   function startListening(options) {
     const { button, lang, say, onText } = options;
+    const tail = options.languageName ? " (" + options.languageName + ")" : "";
 
-    // still opening the microphone, or still writing down the last recording
-    if (backupBusy || backupStarting) return;
+    // still opening the microphone (the permission question is on the screen)
+    if (backupStarting) return;
+
+    // a recording is being written down (it has its own time limit)
+    if (backupBusy) {
+      say(MIC_TEXT.writing);
+      return;
+    }
 
     // the backup microphone is recording: this tap finishes it
     if (backup) {
@@ -409,13 +556,16 @@
       return;
     }
 
-    if (activeRecognition) {
-      manualStop = true;
+    // the browser's own engine is listening: this tap finishes it
+    if (engine) {
+      engine.stopByUser();
+      return;
+    }
 
-      try {
-        activeRecognition.stop();
-      } catch {}
-
+    // A language that only the server knows (for example Kurdish) needs the recording
+    if (options.backupOnly && !canRecord()) {
+      say("Voice input does not support " + (options.languageName || "this language") +
+        " on this phone yet. Choose another " + (options.chooseWord || "language") + ", or type.");
       return;
     }
 
@@ -438,16 +588,20 @@
     recognition.interimResults = false;
     recognition.continuous = false;
     recognition.maxAlternatives = 1;
-    activeRecognition = recognition;
 
     let started = false;
     let gotText = false;
     let settled = false;
+    let hint = 0;
+    let stopGuard = 0;
+    let longest = 0;
 
     const finish = () => {
       clearTimeout(hint);
+      clearTimeout(stopGuard);
+      clearTimeout(longest);
       button.classList.remove("listening");
-      if (activeRecognition === recognition) activeRecognition = null;
+      if (engine && engine.recognition === recognition) engine = null;
     };
 
     // the engine could not do it: use the backup microphone, or say why
@@ -459,10 +613,45 @@
       fallbackOrSay(options, reason);
     };
 
+    // Ends everything at once. (A phone whose engine died quietly never says "ended";
+    // without this the button would stay on "listening" until the page is reloaded.)
+    const end = message => {
+      if (settled) return;
+      settled = true;
+
+      try {
+        recognition.abort();
+      } catch {}
+
+      finish();
+      manualStop = false;
+      say(message);
+    };
+
+    engine = {
+      recognition,
+
+      // this tap finishes it: the words come in a moment
+      stopByUser() {
+        manualStop = true;
+
+        try {
+          recognition.stop();
+        } catch {}
+
+        clearTimeout(stopGuard);
+        stopGuard = setTimeout(() => end(gotText ? "" : MIC_TEXT["no-speech"]), 5000);
+      },
+
+      reset(message) {
+        end(message || "");
+      }
+    };
+
     // If nothing happens for a while the phone is probably not letting the engine start.
     // (Someone who is still answering the permission question has had 15 seconds.)
-    const hint = setTimeout(() => {
-      if (started || settled || activeRecognition !== recognition) return;
+    hint = setTimeout(() => {
+      if (started || settled || !engine || engine.recognition !== recognition) return;
 
       fail("noStart");
 
@@ -475,7 +664,12 @@
       started = true;
       clearTimeout(hint);
       button.classList.add("listening");
-      say("Listening... speak now.");
+      say(MIC_TEXT.listening, tail);
+
+      // nobody talks for a whole minute: finish
+      longest = setTimeout(() => {
+        if (!settled && engine && engine.recognition === recognition) engine.stopByUser();
+      }, 60000);
     };
 
     recognition.onresult = event => {
@@ -547,18 +741,16 @@
     return text => {
       const input = $(inputId);
       if (!input) return;
+
       input.value = (input.value + " " + text).trim();
+      input.dispatchEvent(new Event("input", { bubbles: true }));
       input.focus();
     };
   }
 
-  /* Languages the browser can recognise. Kurdish is not supported, so
-     the interface language falls back to English. */
-  const chatLangs = {
-    en: "en-US", ar: "ar-SA", fa: "fa-IR", tr: "tr-TR",
-    fr: "fr-FR", de: "de-DE", es: "es-ES", ru: "ru-RU"
-  };
-
+  /* ----- Languages -----
+     The browser's own engine knows these (name -> code). It does not know Kurdish:
+     such languages go to the server, which writes the words down (see above). */
   const translateLangs = {
     "English": "en-US", "Arabic": "ar-SA", "Persian": "fa-IR",
     "Turkish": "tr-TR", "Spanish": "es-ES", "French": "fr-FR",
@@ -575,17 +767,121 @@
     "Chinese Traditional": "zh-TW", "Japanese": "ja-JP", "Korean": "ko-KR"
   };
 
+  // name -> short language code (the same names and codes as the app uses for its own language)
+  const shortCodes = {
+    "English": "en", "Sorani Kurdish": "ckb", "Kurmanji Kurdish": "kmr",
+    "Arabic": "ar", "Persian": "fa", "Turkish": "tr", "Spanish": "es", "French": "fr",
+    "German": "de", "Italian": "it", "Portuguese": "pt", "Brazilian Portuguese": "pt-BR",
+    "Russian": "ru", "Ukrainian": "uk", "Polish": "pl", "Dutch": "nl", "Swedish": "sv",
+    "Norwegian": "no", "Danish": "da", "Finnish": "fi", "Greek": "el", "Romanian": "ro",
+    "Hungarian": "hu", "Czech": "cs", "Slovak": "sk", "Bulgarian": "bg", "Serbian": "sr",
+    "Croatian": "hr", "Bosnian": "bs", "Albanian": "sq", "Macedonian": "mk",
+    "Armenian": "hy", "Georgian": "ka", "Azerbaijani": "az", "Kazakh": "kk",
+    "Uzbek": "uz", "Turkmen": "tk", "Pashto": "ps", "Urdu": "ur", "Hindi": "hi",
+    "Bengali": "bn", "Punjabi": "pa", "Gujarati": "gu", "Marathi": "mr", "Tamil": "ta",
+    "Telugu": "te", "Malayalam": "ml", "Kannada": "kn", "Thai": "th", "Vietnamese": "vi",
+    "Indonesian": "id", "Malay": "ms", "Filipino": "fil", "Chinese Simplified": "zh-CN",
+    "Chinese Traditional": "zh-TW", "Japanese": "ja", "Korean": "ko", "Swahili": "sw",
+    "Amharic": "am", "Somali": "so", "Hausa": "ha", "Yoruba": "yo", "Zulu": "zu",
+    "Afrikaans": "af", "Nepali": "ne", "Sinhala": "si", "Khmer": "km", "Lao": "lo",
+    "Mongolian": "mn", "Burmese": "my"
+  };
+
+  // What the microphone needs to know about a language that has this name
+  function voiceTarget(name) {
+    const lang = translateLangs[name] || "";
+
+    return {
+      languageName: name,
+      lang,
+      code: shortCodes[name] || "",
+      backupOnly: !lang
+    };
+  }
+
+  /* The language a person speaks is not always the language of the app (for example the app
+     is in English and the person speaks Kurdish). Home and AI Chat use the language that was
+     chosen in the small box above the typing box. Until one is chosen, the language of the app. */
+  const VOICE_LANG_KEY = "tinvin_voice_lang";
+
+  function appLanguage() {
+    const name = appLanguageName();
+    if (shortCodes[name]) return name;
+
+    const code = String(document.documentElement.lang || "en").toLowerCase();
+    const same = candidate => Object.keys(shortCodes).find(key => shortCodes[key].toLowerCase() === candidate);
+
+    return same(code) || same(code.split("-")[0]) || "English";
+  }
+
+  function chosenVoiceLanguage() {
+    try {
+      const name = localStorage.getItem(VOICE_LANG_KEY) || "";
+      return shortCodes[name] ? name : "";
+    } catch {
+      return "";
+    }
+  }
+
+  const voiceLanguageName = () => chosenVoiceLanguage() || appLanguage();
+
   /* Home mic */
   $("homeMicBtn")?.addEventListener("click", () => {
-    const base = (document.documentElement.lang || "en").split("-")[0];
-
     startListening({
       button: $("homeMicBtn"),
-      lang: chatLangs[base] || "en-US",
+      ...voiceTarget(voiceLanguageName()),
+      chooseWord: "voice language (in AI Chat)",
       say: statusSay("homeStatus"),
       onText: appendTo("homeInput")
     });
   });
+
+  /* AI Chat: the small box with the voice language, above the typing box */
+  function refreshVoiceRow() {
+    const select = $("chatVoiceLang");
+    if (select) select.value = voiceLanguageName();
+  }
+
+  function addVoiceRow() {
+    const layout = document.querySelector("#chatPage .chat-layout");
+    const composer = layout && layout.querySelector(".chat-compose");
+
+    if (!layout || !composer) return false;
+    if (layout.querySelector(".voice-row")) return true;
+
+    const row = document.createElement("div");
+    row.className = "voice-row";
+
+    const label = document.createElement("label");
+    label.className = "voice-lang";
+
+    const select = document.createElement("select");
+    select.id = "chatVoiceLang";
+    select.className = "voice-select";
+    select.title = "Voice language";
+    select.setAttribute("aria-label", "Voice language");
+
+    (core.languages || Object.keys(shortCodes)).forEach(name => {
+      select.appendChild(new Option(name, name));
+    });
+
+    select.value = voiceLanguageName();
+
+    select.addEventListener("change", () => {
+      try {
+        localStorage.setItem(VOICE_LANG_KEY, select.value);
+      } catch {}
+
+      // a recording in the old language is not wanted any more
+      cancelVoice();
+    });
+
+    label.appendChild(select);
+    row.appendChild(label);
+    layout.insertBefore(row, layout.querySelector("#chatAttachmentPreview") || composer);
+
+    return true;
+  }
 
   /* AI Chat mic */
   function addChatMic() {
@@ -601,11 +897,12 @@
     controls.appendChild(mic);
 
     mic.addEventListener("click", () => {
-      const base = (document.documentElement.lang || "en").split("-")[0];
+      refreshVoiceRow();
 
       startListening({
         button: mic,
-        lang: chatLangs[base] || "en-US",
+        ...voiceTarget(voiceLanguageName()),
+        chooseWord: "voice language",
         say: statusSay("chatStatus"),
         onText: appendTo("chatInput")
       });
@@ -628,24 +925,15 @@
     runBtn.parentNode.insertBefore(mic, runBtn);
 
     mic.addEventListener("click", () => {
-      const say = statusSay("translatorStatus");
       const source = $("translatorSourceLang")?.value || "English";
-      const lang = translateLangs[source];
 
       // A language the browser's own engine does not know (for example Kurdish):
       // the backup microphone records it and the server writes it down.
-      if (!lang && !canRecord() && !backup) {
-        say("Voice input does not support " + source +
-          " yet. Choose another source language, or type.");
-        return;
-      }
-
       startListening({
         button: mic,
-        lang: lang || "",
-        languageName: source,
-        backupOnly: !lang,
-        say,
+        ...voiceTarget(source),
+        chooseWord: "source language",
+        say: statusSay("translatorStatus"),
         onText: appendTo("translatorInput")
       });
     });
@@ -653,20 +941,30 @@
     return true;
   }
 
-  function addMicsWhenReady() {
-    let tries = 0;
-
-    const timer = setInterval(() => {
-      const chatDone = addChatMic();
-      const translatorDone = addTranslatorMic();
-
-      if ((chatDone && translatorDone) || ++tries > 20) {
-        clearInterval(timer);
-      }
-    }, 250);
+  /* The pages build their boxes a moment after the app starts (and may build them again):
+     whenever something changes in them, make sure the microphones are there. */
+  function ensureMics() {
+    addVoiceRow();
+    addChatMic();
+    addTranslatorMic();
   }
 
-  addMicsWhenReady();
+  ensureMics();
+
+  const micWatcher = new MutationObserver(ensureMics);
+
+  ["chatPage", "translatorPage"].forEach(id => {
+    const panel = $(id);
+    if (panel) micWatcher.observe(panel, { childList: true, subtree: true });
+  });
+
+  // the voice language follows the language of the app until one is chosen
+  const chatPanel = $("chatPage");
+
+  if (chatPanel) {
+    new MutationObserver(refreshVoiceRow)
+      .observe(chatPanel, { attributes: true, attributeFilter: ["hidden"] });
+  }
 
   /* Start on Home */
   showHome();
