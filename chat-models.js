@@ -48,6 +48,9 @@
     usedMsg: "You used all messages for this model today. Choose another model.",
     messages: "messages",
     points: "points",
+    renews: "renews at",
+    tooDear: "Not enough points now",
+    tooDearMsg: "You do not have enough points for this model right now. They come back at {time}.",
     notSigned: "Not signed in",
     signIn: "sign in for more",
     back: "Back",
@@ -184,6 +187,50 @@
   const isOpen = () => !!overlay && !overlay.hidden;
   const inListMode = () => !!query || browseAll;
   const isUsedUp = m => !!(m.perDay && (m.usedToday || 0) >= m.perDay);
+
+  // A time like "11:00 AM" on the person's own clock ("" if it is not a time)
+  function clockText(iso) {
+    if (!iso) return "";
+
+    const date = new Date(iso);
+
+    return Number.isNaN(date.getTime())
+      ? ""
+      : date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  }
+
+  // Premium and Pro get new points every 8 hours. These are the points of the
+  // period as they stand now (the period may have ended since they were loaded).
+  function pointsNow() {
+    const p = meta && meta.points;
+    if (!p) return null;
+
+    const ends = Date.parse(p.resetsAt);
+
+    if (Number.isFinite(ends) && Date.now() >= ends) {
+      return { used: 0, limit: p.limit, resetsAt: "" };
+    }
+
+    return p;
+  }
+
+  // Not enough points left in this period for this model (it can be used later)
+  function isTooDear(m) {
+    const p = pointsNow();
+    return !!(p && m.allowed && m.points && m.points > p.limit - p.used);
+  }
+
+  // "You do not have enough points ... They come back at 11:00 AM."
+  function tooDearText() {
+    const p = pointsNow();
+    const time = clockText(p && p.resetsAt);
+    const text = tr(T.tooDearMsg);
+
+    if (!time) return tr(T.tooDear);
+    if (text.includes("{time}")) return text.split("{time}").join(time);
+
+    return text + " (" + time + ")";
+  }
 
   // The makers' names as people write them (any other name just gets a capital letter)
   const VENDORS = {
@@ -655,7 +702,10 @@
 
     if (m.allowed && m.perDay) {
       const left = Math.max(0, m.perDay - (m.usedToday || 0));
-      tags.push(left ? ["", left + " " + tr(T.left)] : ["warn", tr(T.used)]);
+
+      if (!left) tags.push(["warn", tr(T.used)]);
+      else if (isTooDear(m)) tags.push(["warn", tr(T.tooDear)]);
+      else tags.push(["", left + " " + tr(T.left)]);
     }
 
     return tags;
@@ -672,7 +722,7 @@
 
     if (m.key !== "auto") {
       if (!m.allowed) node.classList.add("is-locked");
-      else if (isUsedUp(m)) node.classList.add("is-used");
+      else if (isUsedUp(m) || isTooDear(m)) node.classList.add("is-used");
     }
   }
 
@@ -839,8 +889,14 @@
       parts.push(tr(T.messages) + " " + meta.messages.used + "/" + meta.messages.limit);
     }
 
-    if (meta.points) {
-      parts.push(tr(T.points) + " " + meta.points.used + "/" + meta.points.limit);
+    const points = pointsNow();
+
+    if (points) {
+      parts.push(tr(T.points) + " " + points.used + "/" + points.limit);
+
+      // Premium and Pro: the points come back every 8 hours
+      const time = clockText(points.resetsAt);
+      if (time) parts.push(tr(T.renews) + " " + time);
     }
 
     if (meta.plan === "anonymous") parts.push(tr(T.signIn));
@@ -925,6 +981,11 @@
 
       if (isUsedUp(m)) {
         toast(tr(T.usedMsg), false);
+        return;
+      }
+
+      if (isTooDear(m)) {
+        toast(tooDearText(), false);
         return;
       }
     }
