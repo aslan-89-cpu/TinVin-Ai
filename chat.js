@@ -41,6 +41,19 @@
   const MODEL_GONE_MESSAGE =
     "This model is not available now. Your chat model was set back to Auto. Please send your message again.";
 
+  // Premium and Pro get new points every 8 hours. {time} is when they come back.
+  // Shown when all the points of this period are used up
+  const WINDOW_EMPTY_MESSAGE =
+    "You have used all your points for now. They come back at {time}. The free models still work.";
+
+  // Shown when some points are left, but not enough for what was asked
+  const WINDOW_FEW_MESSAGE =
+    "You do not have enough points left for this. Try something cheaper, or wait until {time}.";
+
+  // Shown when a Premium or Pro person has used all of today's messages
+  const DAY_LIMIT_MESSAGE =
+    "You have reached today's message limit. It starts again at {time}.";
+
   // Translates a message into the interface language (English if that fails)
   async function say(text) {
     try {
@@ -48,6 +61,28 @@
     } catch {
       return text;
     }
+  }
+
+  // A time like "11:00 AM" on the person's own clock ("" if it is not a time)
+  function clockText(iso) {
+    if (!iso) return "";
+
+    const date = new Date(iso);
+
+    return Number.isNaN(date.getTime())
+      ? ""
+      : date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  }
+
+  // Translates a message that has {time} in it, then puts the time in
+  async function sayWithTime(text, iso) {
+    const time = clockText(iso);
+    const out = await say(text);
+
+    if (out.includes("{time}")) return out.split("{time}").join(time);
+
+    // the translation lost the place for the time: add it at the end
+    return out + " (" + time + ")";
   }
 
   /* ---------- "Thinking..." line under your question (like the Claude app) ---------- */
@@ -772,18 +807,42 @@
       console.error("TinVin Chat error:", error);
 
       if (error.message === "limit_reached") {
-        // Daily limit reached: explain in the user's own language
-        // and open the Premium page
-        const limitText = await (
-          window.TinVinI18n?.t?.(LIMIT_MESSAGE) ?? LIMIT_MESSAGE
-        );
+        const data = error.data || {};
+        const paid = data.plan === "premium" || data.plan === "pro";
 
-        turn.assistant = limitText;
-        turn.assistantImage = "";
+        if (data.reason === "window" && clockText(data.resetsAt)) {
+          // Premium or Pro: the points of this 8-hour period are used up.
+          // Say when they come back, and open the model list (cheaper or free models)
+          turn.assistant = await sayWithTime(
+            data.left > 0 ? WINDOW_FEW_MESSAGE : WINDOW_EMPTY_MESSAGE,
+            data.resetsAt
+          );
+          turn.assistantImage = "";
 
-        renderHistory();
-        setStatus("");
-        window.TinVinPremium?.open?.();
+          renderHistory();
+          setStatus("");
+          window.TinVinChatModel?.open?.();
+        } else if (paid && !data.reason && clockText(data.resetsAt)) {
+          // Premium or Pro: all of today's messages are used
+          turn.assistant = await sayWithTime(DAY_LIMIT_MESSAGE, data.resetsAt);
+          turn.assistantImage = "";
+
+          renderHistory();
+          setStatus("");
+        } else {
+          // Daily limit reached: explain in the user's own language
+          // and open the Premium page
+          const limitText = await (
+            window.TinVinI18n?.t?.(LIMIT_MESSAGE) ?? LIMIT_MESSAGE
+          );
+
+          turn.assistant = limitText;
+          turn.assistantImage = "";
+
+          renderHistory();
+          setStatus("");
+          window.TinVinPremium?.open?.();
+        }
       } else if (error.message === "model_requires_upgrade") {
         turn.assistant = await say(MODEL_PLAN_MESSAGE);
         turn.assistantImage = "";
