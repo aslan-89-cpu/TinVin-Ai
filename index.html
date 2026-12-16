@@ -7,6 +7,17 @@
   <title>TinVin AI</title>
 
   <script>
+    /* Installed app (Add to Home Screen): home.css gives the top bar a little more room */
+    (function () {
+      try {
+        if (navigator.standalone === true || (window.matchMedia && matchMedia("(display-mode: standalone)").matches)) {
+          document.documentElement.classList.add("pwa");
+        }
+      } catch (e) {}
+    })();
+  </script>
+
+  <script>
     /* The screen stays fixed: no pinch zoom (an iPhone ignores the meta tag above for pinching) */
     (function () {
       var stop = function (event) { event.preventDefault(); };
@@ -30,7 +41,7 @@
   <link rel="stylesheet" href="qr.css">
   <link rel="stylesheet" href="premium.css">
   <link rel="stylesheet" href="redesign.css?v=20261111">
-  <link rel="stylesheet" href="home.css?v=19">
+  <link rel="stylesheet" href="home.css?v=20">
 </head>
 
 <body>
@@ -389,16 +400,16 @@
   </div>
 </div>
 
-<script src="app.js?v=3" defer></script>
+<script src="app.js?v=4" defer></script>
 <script src="chat.js?v=20261216" defer></script>
-<script src="chat-models.js?v=5" defer></script>
+<script src="chat-models.js?v=6" defer></script>
 <script src="translator.js?v=3" defer></script>
 <script src="qr.js" defer></script>
 <script src="upgrade.js?v=4" defer></script>
 <script src="home.js?v=3" defer></script>
 <script src="composer.js?v=2" defer></script>
 <script type="module" src="cloud.js?v=3"></script>
-<script src="i18n.js?v=1" defer></script>
+<script src="i18n.js?v=2" defer></script>
 <script src="settings.js?v=2" defer></script>
 
 </body>
