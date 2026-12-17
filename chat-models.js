@@ -690,16 +690,59 @@
     node.classList.toggle("own-logo", !!found.own);
   }
 
-  // A round picture: the maker's logo when there is a file, else a symbol or a letter
+  /* Short letters of a model family, from the model's own name (plain text, not a
+     logo): Claude -> C, GPT -> GPT, Gemini -> Gm ... The first match wins. */
+  const FAMILY_LETTERS = [
+    [/(^|[^a-z])(claude|opus|sonnet|haiku|fable|mythos)/, "C"],
+    [/(^|[^a-z])(chatgpt|gpt)/, "GPT"],
+    [/(^|[^a-z])gemini/, "Gm"],
+    [/(^|[^a-z])gemma/, "Ge"],
+    [/(^|[^a-z])grok/, "G"],
+    [/(^|[^a-z])llama/, "L"],
+    [/(^|[^a-z])(mistral|mixtral|ministral|magistral|codestral|devstral|pixtral)/, "M"],
+    [/(^|[^a-z])deepseek/, "DS"],
+    [/(^|[^a-z])(qwen|qwq)/, "Q"],
+    [/(^|[^a-z])nemotron/, "NV"],
+    [/(^|[^a-z])nova/, "N"],
+    [/(^|[^a-z])kimi/, "K"],
+    [/(^|[^a-z])glm/, "GLM"],
+    [/(^|[^a-z])minimax/, "MM"],
+    [/(^|[^a-z])sonar/, "P"],
+    [/(^|[^a-z])phi/, "Phi"],
+    [/(^|[^a-z])hermes/, "H"]
+  ];
+
+  function familyLetters(m) {
+    if (!m || m.key === "auto" || String(m.id || "").startsWith("openrouter/")) return "";
+
+    const text = [m.id, m.short, m.label].filter(Boolean).join(" ").toLowerCase();
+    const hit = FAMILY_LETTERS.find(([pattern]) => pattern.test(text));
+
+    return hit ? hit[1] : "";
+  }
+
+  // A round picture: the maker's logo when there is a file, else the model's
+  // letters, a symbol or the maker's first letter
   function fillAvatar(node, m) {
     const token = String(++avatarCount);
     node.dataset.logoToken = token;
 
     node.style.setProperty("--h", String(hueFor(m)));
     node.classList.remove("has-logo", "own-logo");
+
+    const letters = familyLetters(m);
+
     node.textContent =
+      letters ||
       m.glyph ||
       (prettyVendor(m.vendor) || String(m.short || m.label || m.key || "?")).charAt(0).toUpperCase();
+
+    // two or three letters: a little smaller, so they fit in the circle
+    const small = node.classList.contains("sm");
+    node.style.fontSize =
+      letters.length >= 3 ? (small ? "11px" : "14px") :
+      letters.length === 2 ? (small ? "13px" : "17px") : "";
+    node.style.letterSpacing = letters.length >= 2 ? "-0.02em" : "";
 
     const key = logoKey(m);
     if (!key) return;
@@ -1241,8 +1284,23 @@
     toastEl.hidden = true;
     toastEl.setAttribute("role", "status");
 
+    // Required by the Llama license: some models in the list are Meta Llama models
+    // or are built on them. Always visible at the bottom; it is a name, so it is
+    // not translated (the whole sheet is skipped by the interface translator).
+    const credit = el("p", "mp-credit", "Built with Llama");
+    credit.setAttribute("dir", "ltr");
+    Object.assign(credit.style, {
+      flex: "0 0 auto",
+      margin: "0",
+      padding: "6px 16px calc(8px + env(safe-area-inset-bottom, 0px))",
+      fontSize: "11px",
+      color: "#8a97b4",
+      textAlign: "center",
+      borderTop: "1px solid rgba(150, 220, 255, .12)"
+    });
+
     // the message line sits above the list, so it never covers a button
-    sheet.append(head, search, planEl, tiersEl, toastEl, bodyEl);
+    sheet.append(head, search, planEl, tiersEl, toastEl, bodyEl, credit);
     overlay.append(sheet);
     document.body.append(overlay);
 

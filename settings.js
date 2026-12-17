@@ -15,7 +15,7 @@
 
   // Change this number when privacy.html / terms.html / refund.html / acceptable-use.html change,
   // so phones do not show an older saved copy
-  const LEGAL_VERSION = "3";
+  const LEGAL_VERSION = "4";
 
   const $ = id => document.getElementById(id);
 
