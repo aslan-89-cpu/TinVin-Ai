@@ -8,7 +8,7 @@
   "use strict";
 
   const PREFIX = "tinvin_i18n_";
-  const CHUNK_SIZE = 30;
+  const CHUNK_SIZE = 15;
 
   function language() {
     try {

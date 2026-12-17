@@ -406,8 +406,8 @@
   const PACK_VERSION = "2";   // change it together with "v" inside lang-packs.json
   const packLanguages = ["Sorani Kurdish", "Kurmanji Kurdish", "Arabic", "Persian", "Turkish"];   // exactly the languages inside lang-packs.json
 
-  const CHUNK_SIZE = 28;      // texts in one request
-  const PARALLEL = 3;         // requests at the same time
+  const CHUNK_SIZE = 14;      // texts in one request (small requests answer faster)
+  const PARALLEL = 8;         // requests at the same time (all of a screen in one go)
 
   let activeRun = null;       // AbortController of the translation that is running
 
@@ -938,6 +938,9 @@
   // Settings
   $("settingsBtn")?.addEventListener("click", () => {
     showPage("settingsPage");
+
+    // chosen in the side menu: close the menu, so Settings is seen at once
+    setSidebarOpen(false);
   });
 
   $("settingsBackBtn")?.addEventListener("click", () => {
