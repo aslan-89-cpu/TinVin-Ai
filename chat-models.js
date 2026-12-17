@@ -49,6 +49,7 @@
     messages: "messages",
     points: "points",
     renews: "renews at",
+    until: "until {date}",
     tooDear: "Not enough points now",
     tooDearMsg: "You do not have enough points for this model right now. They come back at {time}.",
     notSigned: "Not signed in",
@@ -210,6 +211,24 @@
 
   // Premium and Pro get new points every 8 hours. These are the points of the
   // period as they stand now (the period may have ended since they were loaded).
+  // "until 17 Jan 2027" (the order of the words belongs to each language)
+  function untilText(iso) {
+    const date = new Date(iso || "");
+    if (!iso || Number.isNaN(date.getTime())) return "";
+
+    let day;
+
+    try {
+      day = date.toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" });
+    } catch {
+      day = date.toISOString().slice(0, 10);
+    }
+
+    const word = tr(T.until);
+
+    return word.includes("{date}") ? word.replace("{date}", day) : word + " " + day;
+  }
+
   function pointsNow() {
     const p = meta && meta.points;
     if (!p) return null;
@@ -576,6 +595,7 @@
       featured = normalizeAll(data.models);
       meta = {
         plan: data.plan,
+        planEnds: typeof data.planEnds === "string" ? data.planEnds : "",   // when a paid plan ends (empty = never, or Free)
         messages: data.messages,
         points: data.points,
         total: Number(data.totalAll) || 0
@@ -893,6 +913,12 @@
     };
 
     const parts = [names[meta.plan] || meta.plan];
+
+    // Premium and Pro that were paid for end on a day
+    if ((meta.plan === "premium" || meta.plan === "pro") && meta.planEnds) {
+      const until = untilText(meta.planEnds);
+      if (until) parts[0] += " " + until;
+    }
 
     if (meta.messages) {
       parts.push(tr(T.messages) + " " + meta.messages.used + "/" + meta.messages.limit);
@@ -1389,12 +1415,17 @@
 
     // the words of the chip and of the line under the typing box, in the interface language
     const refreshWords = () =>
-      localize([T.auto, T.messages, T.points, T.renews, T.notSigned, T.signIn, T.near, T.full]).then(() => {
+      localize([T.auto, T.messages, T.points, T.renews, T.until, T.notSigned, T.signIn, T.near, T.full]).then(() => {
         renderChip();
         renderNote();
       });
 
     refreshWords();
+
+    // i18n.js is loaded after this file, so the first call above cannot translate yet:
+    // ask again when every script is ready (otherwise a saved language shows in English here)
+    if (document.readyState === "complete") setTimeout(refreshWords, 0);
+    else window.addEventListener("load", refreshWords, { once: true });
 
     // the interface language was changed in Settings (app.js tells it)
     document.addEventListener("tinvin:language", refreshWords);

@@ -403,7 +403,7 @@
 
   // Languages that have a ready-made pack inside lang-packs.json
   const PACK_FILE = "lang-packs.json";
-  const PACK_VERSION = "1";   // change it together with "v" inside lang-packs.json
+  const PACK_VERSION = "2";   // change it together with "v" inside lang-packs.json
   const packLanguages = ["Sorani Kurdish", "Kurmanji Kurdish", "Arabic", "Persian", "Turkish"];   // exactly the languages inside lang-packs.json
 
   const CHUNK_SIZE = 28;      // texts in one request

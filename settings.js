@@ -1,5 +1,5 @@
 /* TinVin AI - Settings page
-   - Privacy / Terms / Acceptable use open inside the app (a window with a Back button)
+   - Privacy / Terms / Refund / Acceptable use open inside the app (a window with a Back button)
    - Contact us link and the version line
    - Account actions: Log out, Log out of all devices, Delete all chats, Delete account
      (they use window.TinVinAccount, which cloud.js creates) */
@@ -13,9 +13,9 @@
   // Where "Contact us" goes (an email address or a link)
   const CONTACT = "support@tin-vin.com";
 
-  // Change this number when privacy.html / terms.html / acceptable-use.html change,
+  // Change this number when privacy.html / terms.html / refund.html / acceptable-use.html change,
   // so phones do not show an older saved copy
-  const LEGAL_VERSION = "2";
+  const LEGAL_VERSION = "3";
 
   const $ = id => document.getElementById(id);
 
@@ -134,11 +134,14 @@
   }
 
   function setupLegal() {
-    document.querySelectorAll("a[data-legal]").forEach(link => {
-      link.addEventListener("click", event => {
-        event.preventDefault();
-        openLegal(link.getAttribute("href"), link.textContent.trim());
-      });
+    // One listener for every link with data-legal: the ones in Settings and the ones
+    // that other pages make later (the Terms and Refund links on the Premium page)
+    document.addEventListener("click", event => {
+      const link = event.target instanceof Element ? event.target.closest("a[data-legal]") : null;
+      if (!link) return;
+
+      event.preventDefault();
+      openLegal(link.getAttribute("href"), link.textContent.trim());
     });
 
     $("legalBack")?.addEventListener("click", closeLegal);
