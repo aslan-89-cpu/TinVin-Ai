@@ -327,6 +327,12 @@
 
         <div id="languageStatus" class="status"></div>
       </div>
+
+      <div class="panel" id="installPanel" hidden>
+        <label>Install the app</label>
+        <p style="margin:6px 0 12px;font-size:13.5px;line-height:1.45;color:#aab4d0;">Add TinVin AI to your home screen. It opens full screen, like a normal app.</p>
+        <button class="primary-link" id="installPanelBtn" type="button">Install</button>
+      </div>
     </div>
 
     <p class="settings-note">Your choice will only affect this device.</p>
@@ -363,6 +369,36 @@
     <div class="settings-version" id="appVersion"></div>
   </section>
 
+</div>
+
+<style>#installBanner[hidden],#installSheet[hidden]{display:none!important}</style>
+<div id="installBanner" hidden style="position:fixed;left:10px;right:10px;top:calc(70px + env(safe-area-inset-top));z-index:900;display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:14px;background:#111931;border:1px solid rgba(255,255,255,.16);box-shadow:0 8px 28px rgba(0,0,0,.45);color:#f4f6ff;font-size:14px;max-width:520px;margin:0 auto;">
+  <span style="flex:1;line-height:1.3;">Install TinVin AI as an app</span>
+  <button id="installBannerBtn" type="button" style="border:0;border-radius:10px;padding:8px 14px;font-weight:700;font-size:14px;background:#f4f6ff;color:#090d1b;cursor:pointer;">Install</button>
+  <button id="installBannerClose" type="button" aria-label="Close" style="border:0;background:transparent;color:#aab4d0;font-size:20px;line-height:1;padding:4px 6px;cursor:pointer;">×</button>
+</div>
+
+<div id="installSheet" hidden style="position:fixed;inset:0;z-index:1000;display:flex;align-items:flex-end;justify-content:center;background:rgba(0,0,0,.55);">
+  <div style="width:100%;max-width:520px;box-sizing:border-box;padding:20px 18px calc(20px + env(safe-area-inset-bottom));border-radius:18px 18px 0 0;background:#111931;color:#f4f6ff;font-size:15px;line-height:1.5;">
+    <h3 style="margin:0 0 10px;font-size:18px;">Install the app</h3>
+
+    <p id="installInApp" hidden style="margin:0 0 10px;color:#ffd27a;">First open this page in Safari. Other apps cannot install it.</p>
+
+    <ol data-install-help="ios" hidden style="margin:0 0 14px;padding-inline-start:22px;">
+      <li>Open this page in Safari.</li>
+      <li>Tap the Share button (the square with an arrow).</li>
+      <li>Scroll down and tap “Add to Home Screen”.</li>
+      <li>Tap “Add”.</li>
+    </ol>
+
+    <ol data-install-help="android" hidden style="margin:0 0 14px;padding-inline-start:22px;">
+      <li>Open this page in Chrome.</li>
+      <li>Tap the menu button (three dots).</li>
+      <li>Tap “Install app” or “Add to Home screen”.</li>
+    </ol>
+
+    <button id="installSheetClose" type="button" style="width:100%;border:0;border-radius:12px;padding:12px;font-weight:700;font-size:15px;background:#f4f6ff;color:#090d1b;cursor:pointer;">Got it</button>
+  </div>
 </div>
 
 <div id="legalLayer" class="legal-layer" hidden>
@@ -404,7 +440,7 @@
   </div>
 </div>
 
-<script src="app.js?v=7" defer></script>
+<script src="app.js?v=8" defer></script>
 <script src="chat.js?v=20261216" defer></script>
 <script src="chat-models.js?v=8" defer></script>
 <script src="translator.js?v=3" defer></script>
@@ -415,6 +451,7 @@
 <script type="module" src="cloud.js?v=3"></script>
 <script src="i18n.js?v=3" defer></script>
 <script src="settings.js?v=4" defer></script>
+<script src="install.js?v=1" defer></script>
 
 </body>
 </html>
