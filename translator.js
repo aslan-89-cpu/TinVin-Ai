@@ -671,6 +671,9 @@
     });
 
     actions.append(copyButton, copyStatus);
+
+    // Speaker button: reads the translation in the target language (speak.js)
+    window.TinVinSpeak?.attach(actions, () => ai.content.textContent, () => target);
     ai.message.appendChild(actions);
 
     conversation.append(user.message, ai.message);

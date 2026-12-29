@@ -48,7 +48,11 @@
     const banner = $("installBanner");
 
     if (panel) panel.hidden = !canInstall();
-    if (banner) banner.hidden = !(canInstall() && bannerReady && !dismissedRecently());
+    // The banner is only for the home screen, so it never covers the chat or other tools
+    const home = $("homePanel");
+    const onHome = !home || home.classList.contains("active");
+
+    if (banner) banner.hidden = !(canInstall() && bannerReady && onHome && !dismissedRecently());
   }
 
   function hideEverything() {
@@ -124,6 +128,10 @@
     $("installSheet")?.addEventListener("click", event => {
       if (event.target === $("installSheet")) closeSheet();
     });
+
+    if ($("homePanel") && window.MutationObserver) {
+      new MutationObserver(refresh).observe($("homePanel"), { attributes: true, attributeFilter: ["class"] });
+    }
 
     refresh();
 

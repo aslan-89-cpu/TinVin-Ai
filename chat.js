@@ -376,6 +376,14 @@
       appendContent(bubble, content, role);
     }
 
+    // Speaker button: reads the answer aloud (speak.js)
+    if (role === "assistant" && content && window.TinVinSpeak) {
+      const speakRow = document.createElement("div");
+      speakRow.className = "chat-speak-row";
+      window.TinVinSpeak.attach(speakRow, () => content);
+      if (speakRow.firstChild) bubble.appendChild(speakRow);
+    }
+
     if (imageUrl) {
       const image = document.createElement("img");
       image.src = imageUrl;
