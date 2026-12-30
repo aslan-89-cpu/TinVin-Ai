@@ -305,6 +305,38 @@
     if (status) status.textContent = message || "";
   }
 
+  const AUTO = "Auto Detect";
+
+  // The ⇄ button: the two languages change places
+  function setUpSwap() {
+    const source = getElement("translatorSourceLang");
+    const target = getElement("translatorTargetLang");
+    const swap = getElement("translatorSwapBtn");
+
+    if (!source || !target || !swap || swap.dataset.translatorReady === "true") return;
+    swap.dataset.translatorReady = "true";
+
+    // there is nothing to swap while the first language is "Detect language"
+    const refresh = () => {
+      swap.disabled = source.value === AUTO;
+      swap.style.opacity = swap.disabled ? ".35" : "1";
+      swap.style.cursor = swap.disabled ? "default" : "pointer";
+    };
+
+    swap.addEventListener("click", () => {
+      if (source.value === AUTO) return;
+
+      const first = source.value;
+      source.value = target.value;
+      target.value = first;
+      source.dispatchEvent(new Event("change", { bubbles: true }));
+      target.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+
+    source.addEventListener("change", refresh);
+    refresh();
+  }
+
   function fillLanguages(select, selected) {
     if (!select) return;
 
@@ -316,6 +348,14 @@
     }
 
     select.replaceChildren();
+
+    // Only the language you write or speak can be left to the AI to find out
+    if (select.id === "translatorSourceLang") {
+      const auto = document.createElement("option");
+      auto.value = AUTO;
+      auto.textContent = "Detect language";
+      select.appendChild(auto);
+    }
 
     available.forEach(language => {
       const option = document.createElement("option");
@@ -640,7 +680,7 @@
     const user = createMessage(
       message || "Image text translation",
       "translator-user-message",
-      "You · " + source
+      "You · " + (source === AUTO ? "Detect language" : source)
     );
 
     if (imageAttachment) {
@@ -1098,6 +1138,7 @@
 
     fillLanguages(getElement("translatorSourceLang"), "English");
     fillLanguages(getElement("translatorTargetLang"), "Sorani Kurdish");
+    setUpSwap();
 
     createImageControls();
 

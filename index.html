@@ -184,8 +184,10 @@
         <p>Translate naturally between languages</p>
       </div>
 
-      <div class="translator-languages">
+      <div class="translator-languages" style="grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;">
         <select id="translatorSourceLang" class="select"></select>
+        <button id="translatorSwapBtn" type="button" aria-label="Swap languages" title="Swap languages"
+          style="flex:0 0 auto;width:42px;height:42px;padding:0;border-radius:12px;border:1px solid rgba(255,255,255,.18);background:rgba(8,15,32,.72);color:#eaf1ff;font-size:20px;line-height:1;cursor:pointer;">&#8644;</button>
         <select id="translatorTargetLang" class="select"></select>
       </div>
 
@@ -444,10 +446,10 @@
 <script src="speak.js?v=2" defer></script>
 <script src="chat.js?v=20261229" defer></script>
 <script src="chat-models.js?v=8" defer></script>
-<script src="translator.js?v=5" defer></script>
+<script src="translator.js?v=6" defer></script>
 <script src="qr.js" defer></script>
 <script src="upgrade.js?v=5" defer></script>
-<script src="home.js?v=5" defer></script>
+<script src="home.js?v=6" defer></script>
 <script src="composer.js?v=2" defer></script>
 <script type="module" src="cloud.js?v=3"></script>
 <script src="i18n.js?v=3" defer></script>

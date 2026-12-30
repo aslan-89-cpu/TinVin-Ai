@@ -1261,7 +1261,10 @@
       // the backup microphone records it and the server writes it down.
       startListening({
         button: mic,
-        ...voiceTarget(source),
+        // "Detect language": the recording goes to the server, which finds out the language
+        ...(source === "Auto Detect"
+          ? { languageName: "", lang: "", code: "", backupOnly: true }
+          : voiceTarget(source)),
         chooseWord: "source language",
         say: statusSay("translatorStatus"),
         // Spoken words are translated at once and the translation is read aloud.
