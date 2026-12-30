@@ -673,7 +673,7 @@
     actions.append(copyButton, copyStatus);
 
     // Speaker button: reads the translation in the target language (speak.js)
-    window.TinVinSpeak?.attach(actions, () => ai.content.textContent, () => target);
+    const speakButton = window.TinVinSpeak?.attach(actions, () => ai.content.textContent, () => target);
     ai.message.appendChild(actions);
 
     conversation.append(user.message, ai.message);
@@ -711,6 +711,7 @@
     });
 
     return {
+      speakButton,
       setText(text) {
         ai.content.textContent = text;
         history.scrollTop = history.scrollHeight;
@@ -866,8 +867,12 @@
     return full;
   }
 
-  async function run() {
+  // options.speak: the text came from the microphone, so the translation is read aloud
+  async function run(options) {
     if (busy) return;
+
+    const speakAfter = options?.speak === true;
+    let view = null;
 
     const input = getElement("translatorInput");
     const runButton = getElement("translatorRunBtn");
@@ -960,7 +965,7 @@
           throw new Error("The AI server returned an empty translation.");
         }
 
-        addTranslation(
+        view = addTranslation(
           message || "Read and translate image text",
           translated,
           sourceLanguage,
@@ -970,8 +975,6 @@
 
       } else {
         // Text: the translation appears word by word
-        let view = null;
-
         translated = await streamTranslation(
           {
             tool: "translator",
@@ -1009,7 +1012,12 @@
 
       renderImagePreview();
       showStatus("");
-      input.focus();
+
+      if (speakAfter) {
+        view?.speakButton?.click();
+      } else {
+        input.focus();
+      }
 
     } catch (error) {
       console.error("TinVin Translator error:", error);

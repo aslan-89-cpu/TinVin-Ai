@@ -145,6 +145,19 @@
     }
   }
 
+  // Called inside a tap (the microphone): without this an iPhone does not let the
+  // answer be read aloud by itself a few seconds later.
+  function unlock() {
+    if (!supported) return;
+    stopAll();
+
+    try {
+      const silent = new SpeechSynthesisUtterance(" ");
+      silent.volume = 0;
+      synth.speak(silent);
+    } catch {}
+  }
+
   async function translated(text) {
     try {
       return (await window.TinVinI18n?.t?.(text)) || text;
@@ -236,5 +249,5 @@
 
   window.addEventListener("pagehide", stopAll);
 
-  window.TinVinSpeak = { attach, stop: stopAll, supported };
+  window.TinVinSpeak = { attach, stop: stopAll, unlock, supported };
 })();

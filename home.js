@@ -1253,6 +1253,9 @@
 
     mic.addEventListener("click", () => {
       const source = $("translatorSourceLang")?.value || "English";
+      const write = appendTo("translatorInput");
+
+      window.TinVinSpeak?.unlock?.();
 
       // A language the browser's own engine does not know (for example Kurdish):
       // the backup microphone records it and the server writes it down.
@@ -1261,7 +1264,12 @@
         ...voiceTarget(source),
         chooseWord: "source language",
         say: statusSay("translatorStatus"),
-        onText: appendTo("translatorInput")
+        // Spoken words are translated at once and the translation is read aloud.
+        // (A moment later, so that the microphone's own message is cleared first.)
+        onText: text => {
+          write(text);
+          setTimeout(() => window.TinVinTools?.translator?.run({ speak: true }), 0);
+        }
       });
     });
 
