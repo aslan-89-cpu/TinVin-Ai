@@ -145,17 +145,31 @@
     }
   }
 
-  // Called inside a tap (the microphone): without this an iPhone does not let the
-  // answer be read aloud by itself a few seconds later.
+  /* An iPhone lets a page speak by itself only after it spoke once during a tap.
+     That first silent sound must NOT be made while the microphone is opening (the
+     iPhone may then record only silence), so it is made on the first OTHER tap in
+     the page, for example the tap that opens the translator. */
+  let unlocked = false;
+
   function unlock() {
-    if (!supported) return;
-    stopAll();
+    if (!supported || unlocked) return;
+    unlocked = true;
 
     try {
       const silent = new SpeechSynthesisUtterance(" ");
       silent.volume = 0;
       synth.speak(silent);
     } catch {}
+  }
+
+  document.addEventListener("click", event => {
+    if (event.target?.closest?.(".translator-mic-btn, .chat-mic-btn, #homeMicBtn, .tinvin-speak-btn")) return;
+    unlock();
+  }, true);
+
+  // Before the microphone listens: stop reading, and touch nothing if nothing is read
+  function quiet() {
+    if (supported && (synth.speaking || synth.pending)) stopAll();
   }
 
   async function translated(text) {
@@ -249,5 +263,5 @@
 
   window.addEventListener("pagehide", stopAll);
 
-  window.TinVinSpeak = { attach, stop: stopAll, unlock, supported };
+  window.TinVinSpeak = { attach, stop: stopAll, quiet, supported };
 })();

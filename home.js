@@ -241,9 +241,9 @@
      an iPhone makes MP4 files with it that are sometimes empty or cut into odd pieces,
      and then the server hears nothing. */
 
-  const BACKUP_KEY = "tinvin_voice_backup";
-  const NO_WAV_KEY = "tinvin_voice_nowav";          // this phone did not give any sound with the raw way
-  const SILENT_KEY = "tinvin_voice_silent";         // how many silent raw recordings in a row
+  const BACKUP_KEY = "tinvin_voice_backup2";
+  const NO_WAV_KEY = "tinvin_voice_nowav2";          // this phone did not give any sound with the raw way
+  const SILENT_KEY = "tinvin_voice_silent2";         // how many silent raw recordings in a row
 
   // problems of the browser's own engine that the backup microphone can solve
   const BACKUP_REASONS = new Set([
@@ -1255,7 +1255,7 @@
       const source = $("translatorSourceLang")?.value || "English";
       const write = appendTo("translatorInput");
 
-      window.TinVinSpeak?.unlock?.();
+      window.TinVinSpeak?.quiet?.();
 
       // A language the browser's own engine does not know (for example Kurdish):
       // the backup microphone records it and the server writes it down.
