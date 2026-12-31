@@ -116,15 +116,16 @@
 
   /* ---------- small helpers ---------- */
 
+  // kept only while the app is open (sessionStorage)
   const store = {
     get(name) {
-      try { return localStorage.getItem(name); } catch { return null; }
+      try { return sessionStorage.getItem(name); } catch { return null; }
     },
     set(name, value) {
-      try { localStorage.setItem(name, value); } catch {}
+      try { sessionStorage.setItem(name, value); } catch {}
     },
     del(name) {
-      try { localStorage.removeItem(name); } catch {}
+      try { sessionStorage.removeItem(name); } catch {}
     }
   };
 
@@ -382,7 +383,7 @@
   const LOGO_PREFIX = "logo-";       // or next to index.html:  logo-claude.png
   const LOGO_TYPES = [".svg", ".png"];
   const OWN_DPR = window.devicePixelRatio || 1;
-  // the TinVin icon, shown for "Auto": the PNG whose size matches this screen, so it is never blurry
+  // the TinVin icon, shown for "Auto" and "TinVin": the PNG whose size matches this screen, so it is never blurry
   const OWN_ICON = OWN_DPR >= 2.5 ? "icon-128.png?v=2" : OWN_DPR >= 1.5 ? "icon-96.png?v=2" : "icon-48.png?v=2";
 
   // maker name from the Worker -> the name of the logo file (without .svg / .png)
@@ -440,7 +441,8 @@
     return names.filter(Boolean);
   }
 
-  const logoKey = m => (m.key === "auto" ? "auto" : logoNames(m).join("|"));
+  // "Auto" and the free TinVin model are our own, so both show the TinVin icon
+  const logoKey = m => (m.key === "auto" || m.key === "tinvin" ? "auto" : logoNames(m).join("|"));
 
   async function findLogo(m) {
     const key = logoKey(m);
@@ -474,8 +476,27 @@
 
   /* ---------- the choice (saved on this phone) ---------- */
 
+  // Every time the app is opened the chat starts on the free TinVin model.
+  // Another model stays chosen until the app is closed.
+  const DEFAULT_MODEL = "tinvin";
+
   function current() {
-    return store.get(KEY) || "auto";
+    return store.get(KEY) || DEFAULT_MODEL;
+  }
+
+  function tinvinModel() {
+    return {
+      key: DEFAULT_MODEL,
+      short: "TinVin",
+      label: "TinVin (free)",
+      glyph: "◈",
+      group: "free",
+      vendor: "",
+      desc: "Free, made for TinVin",
+      requires: "free",
+      allowed: true,
+      points: 0
+    };
   }
 
   function infoOf(m) {
@@ -494,7 +515,13 @@
   }
 
   function saveChoice(m) {
-    if (!m || m.key === "auto") {
+    if (!m) {             // back to the starting model
+      store.del(KEY);
+      store.del(INFO_KEY);
+      return;
+    }
+
+    if (m.key === "auto") {
       store.set(KEY, "auto");
       store.del(INFO_KEY);
       return;
@@ -530,6 +557,8 @@
       const saved = JSON.parse(store.get(INFO_KEY) || "null");
       if (saved && saved.key === key) return saved;
     } catch {}
+
+    if (key === DEFAULT_MODEL) return tinvinModel();
 
     const id = key.replace(/^or:/, "");
 

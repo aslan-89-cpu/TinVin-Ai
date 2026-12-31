@@ -39,7 +39,7 @@
 
   // Shown when the chosen model is no longer available
   const MODEL_GONE_MESSAGE =
-    "This model is not available now. Your chat model was set back to Auto. Please send your message again.";
+    "This model is not available now. Your chat model was set back to TinVin. Please send your message again.";
 
   // Premium and Pro get new points every 8 hours. {time} is when they come back.
   // Shown when all the points of this period are used up
@@ -867,7 +867,7 @@
         setStatus("");
         window.TinVinChatModel?.open?.();
       } else if (error.message === "unknown_model") {
-        // The model was removed: go back to Auto
+        // The model was removed: go back to TinVin
         window.TinVinChatModel?.reset?.();
 
         turn.assistant = await say(MODEL_GONE_MESSAGE);
